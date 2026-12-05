@@ -4,6 +4,7 @@ import { backup } from './en/backup'
 import { bot } from './en/bot'
 import { chat } from './en/chat'
 import { common } from './en/common'
+import { connectors } from './en/connectors'
 import { debug } from './en/debug'
 import { demo } from './en/demo'
 import { demoApps } from './en/demoApps'
@@ -12,6 +13,7 @@ import { devices } from './en/devices'
 import { harness } from './en/harness'
 import { identities } from './en/identities'
 import { island } from './en/island'
+import { library } from './en/library'
 import { main } from './en/main'
 import { miniApp } from './en/miniApp'
 import { models } from './en/models'
@@ -21,6 +23,7 @@ import { remote } from './en/remote'
 import { settings } from './en/settings'
 import { sidebar } from './en/sidebar'
 import { skills } from './en/skills'
+import { task } from './en/task'
 import { ui } from './en/ui'
 import { usage } from './en/usage'
 
@@ -31,6 +34,7 @@ export const en: Strings = {
   bot,
   chat,
   common,
+  connectors,
   debug,
   demo,
   demoApps,
@@ -39,6 +43,7 @@ export const en: Strings = {
   harness,
   identities,
   island,
+  library,
   main,
   miniApp,
   models,
@@ -48,6 +53,7 @@ export const en: Strings = {
   settings,
   sidebar,
   skills,
+  task,
   ui,
   usage,
 }

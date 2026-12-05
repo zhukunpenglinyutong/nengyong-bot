@@ -3,6 +3,7 @@ import { backup } from './zh/backup'
 import { bot } from './zh/bot'
 import { chat } from './zh/chat'
 import { common } from './zh/common'
+import { connectors } from './zh/connectors'
 import { debug } from './zh/debug'
 import { demo } from './zh/demo'
 import { demoApps } from './zh/demoApps'
@@ -11,6 +12,7 @@ import { devices } from './zh/devices'
 import { harness } from './zh/harness'
 import { identities } from './zh/identities'
 import { island } from './zh/island'
+import { library } from './zh/library'
 import { main } from './zh/main'
 import { miniApp } from './zh/miniApp'
 import { models } from './zh/models'
@@ -20,6 +22,7 @@ import { remote } from './zh/remote'
 import { settings } from './zh/settings'
 import { sidebar } from './zh/sidebar'
 import { skills } from './zh/skills'
+import { task } from './zh/task'
 import { ui } from './zh/ui'
 import { usage } from './zh/usage'
 
@@ -30,6 +33,7 @@ export const zh = {
   bot,
   chat,
   common,
+  connectors,
   debug,
   demo,
   demoApps,
@@ -38,6 +42,7 @@ export const zh = {
   harness,
   identities,
   island,
+  library,
   main,
   miniApp,
   models,
@@ -47,6 +52,7 @@ export const zh = {
   settings,
   sidebar,
   skills,
+  task,
   ui,
   usage,
 }

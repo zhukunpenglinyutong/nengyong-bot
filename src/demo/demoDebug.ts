@@ -79,6 +79,7 @@ export function demoContext(entries: Entry[]): ContextView {
         'skill-answer': kinds('skill-answer'),
         'duty-answer': kinds('duty-answer'),
         'ask-ignored': kinds('ask-ignored'),
+        'file-edit': kinds('file-edit'),
         tool: kinds('tool'),
       },
     },

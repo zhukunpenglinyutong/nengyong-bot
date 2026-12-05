@@ -75,10 +75,12 @@ export function selectableMessages(messages: Message[]): SelectableMessage[] {
         return message.seq === undefined || message.at === undefined
           ? []
           : [{ kind: 'bot', text: message.text, seq: message.seq, at: message.at }]
+      case 'streaming':
       case 'queued':
       case 'note':
       case 'from-bot':
       case 'ask':
+      case 'task':
         return []
       default:
         return message satisfies never

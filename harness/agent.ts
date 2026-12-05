@@ -17,6 +17,8 @@ import { describeError, NoKeyError } from './describeError'
 import { answerDutyOffer, setReview } from './duty'
 import { dutyTools } from './dutyTools'
 import { historyTools } from './historyTools'
+import type { CliTools } from './cliTools'
+import type { CodingAgents } from './codingAgents'
 import type { Mcp } from './mcp'
 import { mcpChatTools } from './mcpTools'
 import { miniAppFolder, miniAppOf } from './miniApps'
@@ -30,6 +32,7 @@ import type { Store } from './store'
 import { createTaskRunner, RECENT_TASKS } from './tasks'
 import { clip } from './textWindow'
 import { entryText, speaker, toMessages } from './transcriptText'
+import { streamingThrottle } from './streamingThrottle'
 import { runTurn } from './turn'
 import type { EntryInput } from './types'
 import { usageOf } from './usage'
@@ -45,6 +48,8 @@ interface HarnessOptions {
   searchKey: () => string | null
   windowTokensOf: (model: string) => number
   mcp: Mcp
+  codingAgents: CodingAgents
+  cliTools: CliTools
   skills: Skills
   emit: (e: HarnessEvent) => void
   limits: () => Limits // read at the start of every turn and task: a change applies from the next one
@@ -124,7 +129,7 @@ export function createHarness(options: HarnessOptions) {
     const main = modelName(getModel())
     const model = bot.model?.model ?? main
     const mcpConfigured = options.mcp.configured()
-    const sections = systemSections(state, store.sidebar(), bot, mcpConfigured, {
+    const sections = systemSections(state, store.sidebar(), bot, mcpConfigured, options.codingAgents.installed(), {
       main,
       chat: bot.model,
       tasks: bot.taskModel,
@@ -180,7 +185,7 @@ export function createHarness(options: HarnessOptions) {
         maxSteps,
         silenceSeconds: limits().modelSilenceSeconds,
         stopSignal: stop.signal,
-        onStreaming: (text) => emit({ kind: 'streaming', botId, text }),
+        onStreaming: streamingThrottle((text) => emit({ kind: 'streaming', botId, text })),
         onEntry: (entry) => emit({ kind: 'entry', botId, entry }),
         onActivity: (activity) => emit({ kind: 'activity', botId, activity }),
         trace: {
@@ -330,6 +335,7 @@ export function createHarness(options: HarnessOptions) {
       store.deleteBot(botId)
     },
     startWaitingTasks: tasks.startWaiting,
+    stopAllTasks: tasks.stopAll,
     botModels,
     /** The main model or the accounts changed: every bot's panel shows what it runs on now. */
     modelsChanged() {
@@ -378,6 +384,10 @@ export function createHarness(options: HarnessOptions) {
     stopTask(botId: string, taskId: string) {
       if (store.task(taskId)?.botId !== botId) throw new Error(strings().harness.noRunningTask(taskId))
       tasks.stop(taskId)
+    },
+    taskProcess(botId: string, taskId: string) {
+      if (store.task(taskId)?.botId !== botId) throw new Error(strings().harness.unknownTask(taskId))
+      return tasks.process(taskId)
     },
   }
 }

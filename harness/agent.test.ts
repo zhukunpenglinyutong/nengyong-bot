@@ -7,7 +7,10 @@ import { APICallError, simulateReadableStream, type ToolSet, tool } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod'
 import { createHarness } from './agent'
+import type { CliTools } from './cliTools'
+import type { CodingAgents } from './codingAgents'
 import type { Mcp } from './mcp'
+import type { CodingAgentRun } from './runCodingAgent'
 import type { ModelChoices } from './runModel'
 import { createSkills } from './skills'
 import { createStore, type Store } from './store'
@@ -23,6 +26,12 @@ const usage = {
 }
 
 const NO_MCP: Mcp = { configured: () => [], toolbox: async () => ({ servers: [], tools: {} }) }
+const NO_CODING_AGENTS: CodingAgents = {
+  installed: () => [],
+  found: async () => [],
+  run: async () => ({ text: '', sessionId: null }),
+}
+const NO_CLI_TOOLS: CliTools = { rules: async () => [] }
 
 /** One model step: optional text, then optional tool calls. */
 function step(text?: string, calls: { name: string; input: object }[] = []) {
@@ -62,6 +71,7 @@ function setup(
   limits: () => Partial<Limits> = () => ({}),
   mcp = NO_MCP,
   models = choicesOf(),
+  codingAgents = NO_CODING_AGENTS,
 ) {
   const store = createStore(path.join(dir, 'nengyongbot.db'))
   store.syncRoster([
@@ -77,6 +87,8 @@ function setup(
     searchKey: () => null,
     windowTokensOf: () => 1_000_000,
     mcp,
+    codingAgents,
+    cliTools: NO_CLI_TOOLS,
     emit: (e) => events.push(e),
     limits: () => ({ ...DEFAULT_LIMITS, ...limits() }),
   })
@@ -490,6 +502,8 @@ describe('harness turn', () => {
       searchKey: () => null,
       windowTokensOf: () => 1_000_000,
       mcp: NO_MCP,
+      codingAgents: NO_CODING_AGENTS,
+      cliTools: NO_CLI_TOOLS,
       emit: (e) => events.push(e),
       limits: () => DEFAULT_LIMITS,
     })
@@ -1319,6 +1333,95 @@ describe('background tasks', () => {
       expect(names).not.toContain(name)
   })
 
+  it('hands code work to a coding agent on this computer and shows what it does as the progress of the task', async () => {
+    const run = vi.fn(async ({ onEvent }: CodingAgentRun) => {
+      onEvent({ kind: 'action', text: 'Edit login.ts' })
+      return { text: '改好了', sessionId: 's-1' }
+    })
+    const claude = [{ id: 'claude', name: 'Claude Code', canSetEffort: true }]
+    const agents: CodingAgents = { installed: () => claude, found: async () => claude, run }
+    const handOff = { name: 'run_coding_agent', input: { agent: 'claude', prompt: '修好登录页的 bug', dir: '.' } }
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('修 bug')]), now('开了。')],
+      task: [now(undefined, [handOff]), now('修好了，会话 s-1')],
+    })
+    const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf(), agents)
+    await harness.send('chief', '修个 bug')
+    await reported(store)
+    expect(run).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'claude', prompt: '修好登录页的 bug', sessionId: null }),
+    )
+    const statuses = events.flatMap((e) => (e.kind === 'tasks' ? e.tasks.map((task) => task.statusText) : []))
+    expect(statuses).toEqual(expect.arrayContaining(['交给 Claude Code', 'Claude Code：Edit login.ts']))
+    expect(store.history('chief').at(-2)).toMatchObject({
+      kind: 'task-result',
+      status: 'done',
+      text: '修好了，会话 s-1',
+    })
+  })
+
+  it('records what a task and its coding agent did step by step, and who did it, for the task to be looked into', async () => {
+    const run = vi.fn(async ({ onEvent }: CodingAgentRun) => {
+      onEvent({ kind: 'session', id: 's-1', model: 'claude-fable-5-2' })
+      onEvent({ kind: 'thinking', tokens: 900 })
+      onEvent({ kind: 'action', text: 'Edit login.ts' })
+      return { text: '改好了', sessionId: 's-1' }
+    })
+    const claude = [{ id: 'claude', name: 'Claude Code', canSetEffort: true }]
+    const agents: CodingAgents = { installed: () => claude, found: async () => claude, run }
+    const handOff = { name: 'run_coding_agent', input: { agent: 'claude', prompt: '修好登录页的 bug', dir: '.' } }
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('修 bug')]), now('开了。')],
+      task: [now(undefined, [handOff]), now('修好了')],
+    })
+    const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf(), agents)
+    await harness.send('chief', '修个 bug')
+    await reported(store)
+    const [task] = store.tasksOf('chief', 1)
+    expect(task).toMatchObject({
+      startedAt: expect.any(Number),
+      deadline: expect.any(Number),
+      agent: { id: 'claude', name: 'Claude Code', model: 'claude-fable-5-2', sessionId: 's-1' },
+    })
+    const process = task && harness.taskProcess('chief', task.id)
+    expect(process?.steps.map((step) => step.kind)).toEqual(['tool', 'thinking', 'action', 'say'])
+    expect(process?.steps[0]).toMatchObject({ tool: 'run_coding_agent', target: 'claude', endedAt: expect.any(Number) })
+    expect(process?.steps[1]).toMatchObject({ tokens: 900, isAgent: true })
+    expect(process?.steps[3]).toMatchObject({ text: '修好了', isAgent: false })
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'task-process' })))
+  })
+
+  it('notes which task a task takes up when its coding agent continues that one’s session', async () => {
+    const run = vi.fn(async ({ onEvent }: CodingAgentRun) => {
+      onEvent({ kind: 'session', id: 's-1' })
+      return { text: '改好了', sessionId: 's-1' }
+    })
+    const claude = [{ id: 'claude', name: 'Claude Code', canSetEffort: true }]
+    const agents: CodingAgents = { installed: () => claude, found: async () => claude, run }
+    const handOff = (sessionId?: string) => ({
+      name: 'run_coding_agent',
+      input: { agent: 'claude', prompt: '改页面', dir: '.', ...(sessionId ? { sessionId } : {}) },
+    })
+    const model = scriptedModel({
+      chat: [
+        now(undefined, [startTask('修登录页')]),
+        now('开了。'),
+        now('修好了。'),
+        now(undefined, [startTask('改注册页')]),
+        now('开了。'),
+      ],
+      task: [now(undefined, [handOff()]), now('修好了'), now(undefined, [handOff('s-1')]), now('改好了')],
+    })
+    const { store, harness } = setup(model, () => ({}), NO_MCP, choicesOf(), agents)
+    await harness.send('chief', '修登录页')
+    await reported(store)
+    await harness.send('chief', '注册页也照着改')
+    await vi.waitFor(() => expect(store.tasksOf('chief', 2).map((task) => task.status)).toEqual(['done', 'done']))
+    const [second, first] = store.tasksOf('chief', 2)
+    expect(first?.continues).toBeUndefined()
+    expect(second?.continues).toBe(first?.id)
+  })
+
   it('lists a file written by a task in the library of its bot', async () => {
     const model = scriptedModel({
       chat: [now(undefined, [startTask('日报')]), now('开了。')],
@@ -1524,6 +1627,8 @@ describe('background tasks', () => {
       searchKey: () => null,
       windowTokensOf: () => 1_000_000,
       mcp: NO_MCP,
+      codingAgents: NO_CODING_AGENTS,
+      cliTools: NO_CLI_TOOLS,
       emit: (e) => events.push(e),
       limits: () => DEFAULT_LIMITS,
     })

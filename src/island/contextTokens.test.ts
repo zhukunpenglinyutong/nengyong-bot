@@ -19,6 +19,7 @@ const context = (patch: Partial<ContextView> = {}): ContextView => ({
       'skill-answer': 0,
       'duty-answer': 0,
       'ask-ignored': 0,
+      'file-edit': 0,
       tool: 0,
     },
   },
