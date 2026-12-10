@@ -11,15 +11,112 @@ const emptyLibrary = () => createWorkspace(fs.mkdtempSync(path.join(os.tmpdir(),
 const stamp = { seq: 1, at: 0 }
 const state: HarnessState = { userFacts: [], bots: {}, roster: [], pending: [], onboardedAt: null }
 
-it('notes how long a successful result was, not the result itself', () => {
-  const note = entryText({
-    ...stamp,
-    kind: 'tool',
-    name: 'read_file',
-    input: { path: 'a.md' },
-    output: 'z'.repeat(500),
-  })
-  expect(note).toBe('调用了 read_file（参数 {"path":"a.md"}），当时拿到了 500 字的结果（这里不再重复原文）')
+it('gives back a tool record as the call it made and the result it got, not a note about them', () => {
+  const messages = toMessages(
+    'chief',
+    [{ ...stamp, kind: 'tool', name: 'read_file', input: { path: 'a.md' }, output: 'z'.repeat(500), toolCallId: 'c1' }],
+    state,
+    emptyLibrary(),
+  )
+  expect(messages).toEqual([
+    {
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolCallId: 'c1_1', toolName: 'read_file', input: { path: 'a.md' } }],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1_1',
+          toolName: 'read_file',
+          output: { type: 'text', value: 'z'.repeat(500) },
+        },
+      ],
+    },
+  ])
+})
+
+it('merges what a bot said and the calls right after it into one assistant message, then their results', () => {
+  const messages = toMessages(
+    'chief',
+    [
+      { ...stamp, seq: 1, kind: 'bot', text: '我先查一下' },
+      { ...stamp, seq: 2, kind: 'tool', name: 'read_file', input: { path: 'a.md' }, output: '甲', toolCallId: 'c1' },
+      { ...stamp, seq: 3, kind: 'tool', name: 'read_file', input: { path: 'b.md' }, output: '乙', toolCallId: 'c2' },
+    ],
+    state,
+    emptyLibrary(),
+  )
+  expect(messages).toEqual([
+    {
+      role: 'assistant',
+      content: [
+        { type: 'text', text: '我先查一下' },
+        { type: 'tool-call', toolCallId: 'c1_2', toolName: 'read_file', input: { path: 'a.md' } },
+        { type: 'tool-call', toolCallId: 'c2_3', toolName: 'read_file', input: { path: 'b.md' } },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-result', toolCallId: 'c1_2', toolName: 'read_file', output: { type: 'text', value: '甲' } },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-result', toolCallId: 'c2_3', toolName: 'read_file', output: { type: 'text', value: '乙' } },
+      ],
+    },
+  ])
+})
+
+it('keeps the call ids of two turns apart, since the provider starts numbering them again in every request', () => {
+  const messages = toMessages(
+    'chief',
+    [
+      { ...stamp, seq: 1, kind: 'bot', text: '我先查一下' },
+      { ...stamp, seq: 2, kind: 'tool', name: 'read_file', input: { path: 'a.md' }, output: '甲', toolCallId: 'c1' },
+      { ...stamp, seq: 3, kind: 'bot', text: '查完了' },
+      { ...stamp, seq: 6, kind: 'tool', name: 'read_file', input: { path: 'b.md' }, output: '乙', toolCallId: 'c1' },
+    ],
+    state,
+    emptyLibrary(),
+  )
+  const callIds = messages.flatMap((message) =>
+    Array.isArray(message.content)
+      ? message.content.flatMap((part) => (part.type === 'tool-call' ? [part.toolCallId] : []))
+      : [],
+  )
+  expect(callIds).toEqual(['c1_2', 'c1_6'])
+  const resultIds = messages.flatMap((message) =>
+    Array.isArray(message.content)
+      ? message.content.flatMap((part) => (part.type === 'tool-result' ? [part.toolCallId] : []))
+      : [],
+  )
+  expect(resultIds).toEqual(callIds)
+})
+
+it('rebuilds the call of a record from before call ids were kept, named by its seq', () => {
+  const messages = toMessages(
+    'chief',
+    [{ ...stamp, seq: 5, kind: 'tool', name: 'start_task', input: { title: '日报' }, output: '已开始' }],
+    state,
+    emptyLibrary(),
+  )
+  expect(messages).toEqual([
+    {
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolCallId: 'h_5', toolName: 'start_task', input: { title: '日报' } }],
+    },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-result', toolCallId: 'h_5', toolName: 'start_task', output: { type: 'text', value: '已开始' } },
+      ],
+    },
+  ])
 })
 
 it('clips a long failure message, which can carry the whole rejected input', () => {

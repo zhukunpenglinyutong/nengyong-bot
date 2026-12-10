@@ -251,7 +251,7 @@ export function chatTools({ botId, store, emit, tasks, limits, models }: ChatCon
     }),
     start_task: tool({
       description:
-        '开一个后台任务：它带着职责和记忆、用读写文件和上网的工具独立做完，做完你会收到它交回的结论，再告诉用户。开完立即返回，不用等它做完。任务里不能记忆、建 Bot、管例行任务或流程、再开任务，派给别的 Bot 也一样：这些只能由那个 Bot 在它自己的聊天里做。',
+        '开一个后台任务：它带着职责和记忆、用读写文件和上网的工具独立做完，做完你会收到它交回的结论，再告诉用户。开完立即返回，不用等它做完。任务里不能记忆、建 Bot、管例行任务或流程、再开任务，派给别的 Bot 也一样：这些只能由那个 Bot 在它自己的聊天里做。你说了要动手就必须先调用它；只在回复里说“我去开任务”而没调用，等于没做。',
       inputSchema: z.object({
         title: z.string().trim().min(1).max(40).describe('显示在面板上的短名字，如“五仓库日报”'),
         brief: z

@@ -27,6 +27,8 @@ interface TurnOptions {
   onActivity?: (activity: Activity) => void
   onPart?: (part: TextStreamPart<ToolSet>) => void // every part of the stream as it comes, before it is recorded
   trace: TraceStart
+  // the trace of the run this one continues in the same turn: its steps stay, and this run's are added after them
+  previousTrace?: Trace
   onTrace: (trace: Trace) => void // at the start, after every recorded part but the streamed text, and at the end
 }
 
@@ -40,7 +42,9 @@ interface Paragraph {
  * `closing` is the last paragraph written after the last tool result, which a task hands back as its conclusion.
  * `finishReason` is 'tool-calls' when the step limit cut it off mid-work, undefined when it was aborted.
  */
-export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragraph; finishReason?: FinishReason }> {
+export async function runTurn(
+  options: TurnOptions,
+): Promise<{ closing?: Paragraph; finishReason?: FinishReason; trace: Trace }> {
   const { store, transcriptId, onStreaming = () => {}, onEntry = () => {}, onActivity = () => {} } = options
   let closing: Paragraph | undefined
   let finishReason: FinishReason | undefined
@@ -63,11 +67,19 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
     closing = { seq: entry.seq, text }
     onEntry(entry)
   }
-  const recordTool = (name: string, input: unknown, output: unknown) => {
+  const recordTool = (toolCallId: string, name: string, input: unknown, output: unknown) => {
     closing = undefined
-    onEntry(store.append(transcriptId, { kind: 'tool', name, input, output }))
+    onEntry(store.append(transcriptId, { kind: 'tool', name, input, output, toolCallId }))
   }
-  let trace = startTrace(transcriptId, options.maxSteps, options.trace, Date.now())
+  let trace = options.previousTrace
+    ? {
+        ...options.previousTrace,
+        maxSteps: options.previousTrace.maxSteps + options.maxSteps,
+        endedAt: null,
+        finishReason: null,
+        error: null,
+      }
+    : startTrace(transcriptId, options.maxSteps, options.trace, Date.now())
   let failure: string | null = null
   options.onTrace(trace)
   const silenceMs = options.silenceSeconds * 1000
@@ -120,12 +132,12 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
           onActivity({ kind: 'tool', tool: part.toolName })
           break
         case 'tool-result':
-          recordTool(part.toolName, part.input, part.output)
+          recordTool(part.toolCallId, part.toolName, part.input, part.output)
           toolCallsUnderWay.delete(part.toolCallId)
           haltIfIdle()
           break
         case 'tool-error':
-          recordTool(part.toolName, part.input, { error: String(part.error) })
+          recordTool(part.toolCallId, part.toolName, part.input, { error: String(part.error) })
           toolCallsUnderWay.delete(part.toolCallId)
           haltIfIdle()
           break
@@ -152,14 +164,15 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
     flush()
     const broken = finishReason && brokenFinish()[finishReason]
     if (broken) throw new Error(broken)
-    return { closing, finishReason }
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error)
     throw error
   } finally {
     flush() // keep whatever was streamed before a failure
-    options.onTrace(endTrace(trace, Date.now(), failure))
+    trace = endTrace(trace, Date.now(), failure)
+    options.onTrace(trace)
   }
+  return { closing, finishReason, trace }
 }
 
 // the stream ended without a normal finish and usually without an error part: say why instead of going quiet

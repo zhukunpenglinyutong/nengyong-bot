@@ -35,7 +35,7 @@ export const DEFAULT_LIMITS: Limits = {
   recentEntries: 80,
   taskSteps: 100,
   runningTasks: 3,
-  taskTimeoutMinutes: 15,
+  taskTimeoutMinutes: 30,
   commandTimeoutMinutes: 5,
   taskResultChars: 2000,
   endedTasksShown: 5,

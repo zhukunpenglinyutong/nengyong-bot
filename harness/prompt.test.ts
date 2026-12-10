@@ -80,6 +80,7 @@ it('puts the fixed rules first and what changes most often last: the user facts,
     '关于用户（所有 Bot 共享）',
     '你的记忆',
     '更早对话的摘要',
+    null,
   ])
   const rules = sections.find((section) => section.heading === '工作方式')?.text
   expect(rules).not.toContain('主模型')

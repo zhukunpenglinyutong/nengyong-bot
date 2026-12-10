@@ -955,7 +955,7 @@ describe('harness turn', () => {
     expect(opened).toContain('"ref":"t1#2","who":"秘书"')
   })
 
-  it('reminds the model of the tools it called in earlier turns, one line each, without their output', async () => {
+  it('gives back the call it made in an earlier turn as the call and its result, not as a note about them', async () => {
     const model = new MockLanguageModelV4({
       doStream: [
         step(undefined, [{ name: 'search_history', input: { query: '周报' } }]),
@@ -967,11 +967,29 @@ describe('harness turn', () => {
     store.append('chief', { kind: 'user', text: `周报${'z'.repeat(500)}` })
     await harness.send('chief', '找一下周报')
     await harness.send('chief', '你刚才真的查了吗？')
-    const later = JSON.stringify(model.doStreamCalls[2].prompt)
-    expect(later).toContain('系统记录，不是用户发的')
-    expect(later).toContain('调用了 search_history')
-    expect(later).toContain('字的结果（这里不再重复原文）')
-    expect(later).not.toContain('打开这条的 ref 看全文')
+    const later = transcriptOf(model, 2)
+    expect(later).toContainEqual({
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool-call',
+          toolCallId: expect.stringMatching(/^c0_\d+$/),
+          toolName: 'search_history',
+          input: { query: '周报' },
+        },
+      ],
+    })
+    expect(later).toContainEqual({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: expect.stringMatching(/^c0_\d+$/),
+          toolName: 'search_history',
+          output: { type: 'text', value: expect.stringContaining('chief#1') },
+        },
+      ],
+    })
   })
 
   it('reports an error when the model stream ends without finishing, instead of staying silent', async () => {
@@ -1076,8 +1094,83 @@ describe('harness turn', () => {
       store.append('chief', { kind: 'bot', text: `答 ${i}` })
     }
     await harness.send('chief', '继续')
-    expect(transcriptOf(model, 0).length).toBe(40)
+    // the window is the last 40 entries, tool records among them: 问 17 is in it, 答 16 just before it is not
+    const recent = JSON.stringify(transcriptOf(model, 0))
+    expect(recent).toContain('问 17')
+    expect(recent).not.toContain('答 16')
     expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain('工具：调用了 read_file')
+  })
+
+  it('calls the tool a reply only promised to call, in one more turn that the user does not have to ask for', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('我现在开任务。'),
+        step(undefined, [{ name: 'start_task', input: { title: '查日程', brief: '查明天的日程', botId: 'ghost' } }]),
+        step('开好了。'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '帮我查明天的日程')
+
+    expect(toolOutputs(store, 'start_task')).toEqual([expect.stringContaining('没有 id 为 ghost 的 Bot')])
+    expect(store.history('chief').flatMap((entry) => (entry.kind === 'bot' ? [entry.text] : []))).toEqual([
+      '我现在开任务。',
+      '开好了。',
+    ])
+    // the SDK takes one more step after a tool call: one call for the promise, two for the single continued turn
+    expect(model.doStreamCalls).toHaveLength(3)
+  })
+
+  it('calls the tool a reply only promised to look at, though it says look rather than search', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('我去看看。'),
+        step(undefined, [{ name: 'read_history', input: { ref: 'chief#1' } }]),
+        step('看完了。'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '刚才那条说什么了')
+
+    expect(toolOutputs(store, 'read_history')).toHaveLength(1)
+    expect(model.doStreamCalls).toHaveLength(3)
+  })
+
+  it('does not take a condition in the middle of a sentence for a promise', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('要是不急，我现在开一个也行。')] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '先放着吧')
+
+    expect(store.history('chief').filter((entry) => entry.kind === 'bot')).toHaveLength(1)
+    expect(model.doStreamCalls).toHaveLength(1)
+  })
+
+  it('leaves a reply that promised nothing as it is', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('今天天气不错。')] })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '在吗')
+
+    expect(store.history('chief').filter((entry) => entry.kind === 'bot')).toHaveLength(1)
+    expect(model.doStreamCalls).toHaveLength(1)
+  })
+
+  it('keeps the steps of the continued run in the same trace of the turn', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('我现在开任务。'),
+        step(undefined, [{ name: 'read_history', input: { ref: 'chief#1' } }]),
+        step('看完了。'),
+      ],
+    })
+    const { harness } = setup(model)
+    harness.setDebug(true)
+    await harness.send('chief', '刚才那条说什么了')
+
+    const traces = events.flatMap((event) => (event.kind === 'trace' ? [event.trace] : []))
+    expect(traces.length).toBeGreaterThan(0)
+    expect(traces.every((trace) => trace.id === 'chief')).toBe(true)
+    expect(traces.at(-1)?.steps.length).toBeGreaterThan(1)
+    expect(traces.at(-1)?.maxSteps).toBeGreaterThan(DEFAULT_LIMITS.chatSteps)
   })
 })
 
@@ -2350,6 +2443,29 @@ describe('skills', () => {
     expect(store.get().bots.chief.skills).toMatchObject([{ name: 'pdf' }])
     expect(store.history('chief').map((entry) => entry.kind)).toContain('skill-answer')
     expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain('点了「装上」')
+  })
+
+  it('judges a turn woken by a card on its own, though an earlier turn of the chat called a tool', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step(undefined, [{ name: 'install_skill', input: { source: skillFolder('pdf') } }]),
+        step('看一下卡片。'),
+        step('我现在查一下装好没有。'),
+        step(undefined, [{ name: 'remember', input: { text: '装过 pdf 技能', scope: 'bot' } }]),
+        step('记下了。'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '装一下这个技能')
+    harness.answerSkillOffer('chief', offerOf(store, 'chief'), ['pdf'])
+
+    // the woken turn adds no input of its own: what it did is judged from the answer to the card on
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(5))
+    expect(store.history('chief').flatMap((entry) => (entry.kind === 'bot' ? [entry.text] : []))).toEqual([
+      '看一下卡片。',
+      '我现在查一下装好没有。',
+      '记下了。',
+    ])
   })
 
   it('lets only the main bot install for another bot', async () => {

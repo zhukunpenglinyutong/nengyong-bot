@@ -1,66 +1,145 @@
-import type { ModelMessage } from 'ai'
+import type { ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
 import type { Entry } from '../shared/bridge'
 import { withAttachments } from './attachments'
 import { clip } from './textWindow'
 import type { HarnessState } from './types'
 import type { Workspace } from './workspace'
 
-/** Transcript → chat messages. A tool record becomes a one-line note: the model knows what it did, without the output. */
+type ToolEntry = Extract<Entry, { kind: 'tool' }>
+
+/**
+ * Transcript → chat messages. A tool record comes back as the assistant's tool call and the result it got, so the
+ * model reads its own past work as calls, not as notes about them.
+ */
 export function toMessages(
   transcriptId: string,
   entries: Entry[],
   state: HarnessState,
   workspace: Workspace,
 ): ModelMessage[] {
-  return entries.flatMap((e): ModelMessage[] => {
-    switch (e.kind) {
-      case 'user': {
-        const notes = [
-          e.quote && `（用户在回复 ${transcriptId}#${e.quote.seq} 这条消息，它的开头是：「${e.quote.text}」）`,
-          e.miniApp &&
-            (e.miniApp.isSentByApp
-              ? `（这条是用户在小程序「${e.miniApp.name}」[${e.miniApp.id}] 里点按钮发出的）`
-              : `（用户发这条消息时开着小程序「${e.miniApp.name}」[${e.miniApp.id}] v${e.miniApp.version}）`),
-        ]
-        const text = [...notes.filter(Boolean), e.text].join('\n')
-        return [{ role: 'user', content: e.attachments ? withAttachments(workspace, text, e.attachments) : text }]
-      }
-      case 'bot':
-        return [{ role: 'assistant', content: e.text }]
-      case 'from-bot':
-        return [
-          {
-            role: 'user',
-            content: `（来自 Bot「${state.bots[e.from]?.name ?? e.from}」的委托，不是用户本人）\n${e.text}`,
-          },
-        ]
-      case 'routine':
-        return [{ role: 'user', content: `（例行任务「${e.name}」到点了，不是用户本人发的）\n${e.text}` }]
-      case 'task-result':
-        return [
-          {
-            role: 'user',
-            content: `（任务「${e.title}」[${e.taskId}] ${e.status === 'done' ? '完成了' : '失败了'}，这是任务交回的结论，不是用户发的；过程从 ${e.taskId}#1 开始，可以用 read_history 打开）\n${e.text}`,
-          },
-        ]
-      case 'skill-answer': {
-        const target = e.botId === transcriptId ? '你' : `「${state.bots[e.botId]?.name ?? e.botId}」[${e.botId}]`
-        return [{ role: 'user', content: `（系统记录，不是用户发的）用户${skillAnswerNote(e, target)}` }]
-      }
-      case 'duty-answer': {
-        const target = e.botId === transcriptId ? '你' : `「${state.bots[e.botId]?.name ?? e.botId}」[${e.botId}]`
-        return [{ role: 'user', content: `（系统记录，不是用户发的）用户${dutyAnswerNote(e, target)}` }]
-      }
-      case 'ask-ignored':
-        return [{ role: 'user', content: `（系统记录，不是用户发的）用户${ignoredNote(`${transcriptId}#${e.ask}`)}` }]
-      case 'file-edit':
-        return [{ role: 'user', content: `（系统记录，不是用户发的）用户${fileEditNote(e.path)}` }]
-      case 'tool':
-        return [{ role: 'user', content: `（系统记录，不是用户发的）你${toolNote(e)}` }]
-      default:
-        return e satisfies never
+  const messages: ModelMessage[] = []
+  let index = 0
+  while (index < entries.length) {
+    const entry = entries[index]
+    if (entry.kind === 'bot') {
+      const tools = toolsAfter(entries, index + 1)
+      messages.push(callMessage(entry.text, tools), ...resultMessages(tools))
+      index += 1 + tools.length
+      continue
     }
+    if (entry.kind === 'tool') {
+      const tools = toolsAfter(entries, index)
+      messages.push(callMessage(undefined, tools), ...resultMessages(tools))
+      index += tools.length
+      continue
+    }
+    messages.push(messageOf(transcriptId, entry, state, workspace))
+    index += 1
+  }
+  return messages
+}
+
+/** The tool records from `start` on: the run a message is answered by, up to the next record of another kind. */
+function toolsAfter(entries: Entry[], start: number): ToolEntry[] {
+  const tools: ToolEntry[] = []
+  for (let index = start; index < entries.length; index += 1) {
+    const entry = entries[index]
+    if (entry.kind !== 'tool') break
+    tools.push(entry)
+  }
+  return tools
+}
+
+/** One assistant message: what was said, then the calls made in the same turn. */
+function callMessage(text: string | undefined, tools: ToolEntry[]): ModelMessage {
+  const said: TextPart[] = text ? [{ type: 'text', text }] : []
+  const calls: ToolCallPart[] = tools.map((tool) => ({
+    type: 'tool-call',
+    toolCallId: callIdOf(tool),
+    toolName: tool.name,
+    input: tool.input ?? {},
+  }))
+  return { role: 'assistant', content: [...said, ...calls] }
+}
+
+/** One tool message per record, answering the call with the same id. */
+function resultMessages(tools: ToolEntry[]): ModelMessage[] {
+  return tools.map((tool) => {
+    const result: ToolResultPart = {
+      type: 'tool-result',
+      toolCallId: callIdOf(tool),
+      toolName: tool.name,
+      output: { type: 'text', value: resultText(tool.output) },
+    }
+    return { role: 'tool', content: [result] }
   })
+}
+
+/**
+ * A call id unique in the transcript: the provider's is only unique within one request, so a second turn reuses it.
+ * Records from before call ids were kept get one from their seq alone.
+ */
+const callIdOf = (tool: ToolEntry) => `${tool.toolCallId ?? 'h'}_${tool.seq}`
+
+const RESULT_CHARS = 2000
+
+/** A result as the model reads it: whole when short, the start plus where to read the rest when long. */
+function resultText(output: unknown): string {
+  if (output === undefined) return '（这次调用没有留下结果）'
+  const text = typeof output === 'string' ? output : JSON.stringify(output)
+  if (text.length <= RESULT_CHARS) return text
+  return `${clip(text, RESULT_CHARS)}（结果共 ${text.length} 字，已截断；用 read_history 看全文）`
+}
+
+/** Every record but a bot's message and a tool's own, which go out together with the calls made in their turn. */
+function messageOf(
+  transcriptId: string,
+  entry: Exclude<Entry, { kind: 'tool' | 'bot' }>,
+  state: HarnessState,
+  workspace: Workspace,
+): ModelMessage {
+  switch (entry.kind) {
+    case 'user': {
+      const notes = [
+        entry.quote &&
+          `（用户在回复 ${transcriptId}#${entry.quote.seq} 这条消息，它的开头是：「${entry.quote.text}」）`,
+        entry.miniApp &&
+          (entry.miniApp.isSentByApp
+            ? `（这条是用户在小程序「${entry.miniApp.name}」[${entry.miniApp.id}] 里点按钮发出的）`
+            : `（用户发这条消息时开着小程序「${entry.miniApp.name}」[${entry.miniApp.id}] v${entry.miniApp.version}）`),
+      ]
+      const text = [...notes.filter(Boolean), entry.text].join('\n')
+      return { role: 'user', content: entry.attachments ? withAttachments(workspace, text, entry.attachments) : text }
+    }
+    case 'from-bot':
+      return {
+        role: 'user',
+        content: `（来自 Bot「${state.bots[entry.from]?.name ?? entry.from}」的委托，不是用户本人）\n${entry.text}`,
+      }
+    case 'routine':
+      return { role: 'user', content: `（例行任务「${entry.name}」到点了，不是用户本人发的）\n${entry.text}` }
+    case 'task-result':
+      return {
+        role: 'user',
+        content: `（任务「${entry.title}」[${entry.taskId}] ${entry.status === 'done' ? '完成了' : '失败了'}，这是任务交回的结论，不是用户发的；过程从 ${entry.taskId}#1 开始，可以用 read_history 打开）\n${entry.text}`,
+      }
+    case 'skill-answer': {
+      const target =
+        entry.botId === transcriptId ? '你' : `「${state.bots[entry.botId]?.name ?? entry.botId}」[${entry.botId}]`
+      return { role: 'user', content: `（系统记录，不是用户发的）用户${skillAnswerNote(entry, target)}` }
+    }
+    case 'duty-answer': {
+      const target =
+        entry.botId === transcriptId ? '你' : `「${state.bots[entry.botId]?.name ?? entry.botId}」[${entry.botId}]`
+      return { role: 'user', content: `（系统记录，不是用户发的）用户${dutyAnswerNote(entry, target)}` }
+    }
+    case 'ask-ignored':
+      return { role: 'user', content: `（系统记录，不是用户发的）用户${ignoredNote(`${transcriptId}#${entry.ask}`)}` }
+    case 'file-edit':
+      return { role: 'user', content: `（系统记录，不是用户发的）用户${fileEditNote(entry.path)}` }
+    default:
+      return entry satisfies never
+  }
 }
 
 /** An entry as plain text, for transcripts the model reads as text: a message's own, or a one-line note of a record. */

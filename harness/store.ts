@@ -216,6 +216,8 @@ export function createStore(file: string) {
     /** Entries `from`..`to` by seq (to the end by default), tool records included. */
     range: (transcriptId: string, from: number, to = Number.MAX_SAFE_INTEGER) =>
       parseRows(Entry, readRange.all(transcriptId, from, to)),
+    /** The seq of the last entry, 0 when there is none: where a turn's own entries start. */
+    lastSeq: (transcriptId: string) => Number(nextSeq.get(transcriptId)?.seq ?? 1) - 1,
     lastReply(transcriptId: string): string | undefined {
       const [entry] = parseRows(Entry, readLastReply.all(transcriptId))
       return entry?.kind === 'bot' ? entry.text : undefined

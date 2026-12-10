@@ -199,6 +199,7 @@ export const Entry = z.discriminatedUnion('kind', [
     name: z.string(),
     input: z.unknown().optional(),
     output: z.unknown().optional(),
+    toolCallId: z.string().optional(), // which call this answers; absent on records from before it was kept, reading makes one up
   }), // audit trail, not shown
 ])
 export type Entry = z.infer<typeof Entry>

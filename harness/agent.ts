@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { generateText, type ModelMessage } from 'ai'
 import type { AttachmentFile } from '../shared/attachment'
 import type { BotModels, Entry, HarnessEvent, Quote } from '../shared/bridge'
-import { type Compaction, type ContextView, joinSections } from '../shared/debug'
+import { type Compaction, type ContextView, joinSections, type Trace } from '../shared/debug'
 import { askOf, quotedText } from '../shared/decisions'
 import type { Limits } from '../shared/limits'
 import { currentLanguage, type Language } from '../shared/language'
@@ -39,6 +39,14 @@ import { usageOf } from './usage'
 import type { Workspace } from './workspace'
 
 const QUOTE_CHARS = 200 // of a quoted message: enough to tell which one it is; its ref opens the rest
+const CONTINUE_STEPS = 3 // of the one turn after a reply that only promised to act
+const CONTINUE_NOTE =
+  '（系统记录，不是用户发的）你上一段说要去动手，但这一轮没有调用任何工具。现在调用对应的工具；只说话不算做完。'
+// A reply that says it will get to work: only at the start of a sentence, since a clause after a comma is usually a
+// condition ("如果需要，我现在开一个"). The words in the middle are what the model says instead of calling
+// read_history or start_task. A question mark at the end of the reply makes it a question, checked by the caller.
+const PROMISE_TO_ACT =
+  /(?:^|[。！？；\n])\s*(?:我)?(?:现在|马上|立刻|这次|直接|我来|我去).{0,8}(?:开任务|开一个|重开|去查|查一下|查查|看看|看一下|去读|读一下|去改|改一下|动手|执行|跑一遍)/
 
 interface HarnessOptions {
   store: Store
@@ -65,8 +73,8 @@ interface Batch {
 
 // the model reads it whatever the app's language; the summary comes in the app's language
 const SUMMARY_INSTRUCTIONS: Record<Language, string> = {
-  zh: '把对话压缩成中文要点摘要：保留决定、约定、待办、事实和数字，去掉寒暄。只输出摘要。',
-  en: '把对话压缩成英文要点摘要：保留决定、约定、待办、事实和数字，去掉寒暄。只输出摘要。',
+  zh: '把对话压缩成中文要点摘要：保留决定、约定、待办、事实和数字，以及用户纠正过你的做法、你答应过但还没做的事，去掉寒暄。只输出摘要。',
+  en: '把对话压缩成英文要点摘要：保留决定、约定、待办、事实和数字，以及用户纠正过你的做法、你答应过但还没做的事，去掉寒暄。只输出摘要。',
 }
 
 // a message of attachments only still shows up as a queued bubble
@@ -170,6 +178,7 @@ export function createHarness(options: HarnessOptions) {
     if (!main) throw new NoKeyError()
     const brain = store.get().bots[botId]
     if (!brain) throw new Error(strings().harness.unknownBot(botId))
+    const before = store.lastSeq(botId) // where this turn's own entries start, even when it has no input to add
     const read = inputs.map((input) => store.append(botId, input))
     for (const entry of read) emit({ kind: 'entry', botId, entry })
     const runId = newId('run')
@@ -178,41 +187,57 @@ export function createHarness(options: HarnessOptions) {
     replies.set(botId, { runId, stop })
     try {
       const compaction = await compact(botId, main, runId, stop.signal)
-      const { system, messages, tools, context } = chatInput(botId)
-      let counted: ContextView = context
-      emit({ kind: 'context', botId, context })
+      const chatModel = runModel(main, brain.model, options.models)
+      const first = chatInput(botId)
+      let counted: ContextView = first.context
+      emit({ kind: 'context', botId, context: counted })
+      const runTurnWith = (input: ReturnType<typeof chatInput>, maxSteps: number, previousTrace?: Trace) =>
+        runTurn({
+          store,
+          botId,
+          transcriptId: botId,
+          runId,
+          model: chatModel,
+          system: input.system,
+          messages: input.messages,
+          tools: input.tools,
+          maxSteps,
+          silenceSeconds: limits().modelSilenceSeconds,
+          stopSignal: stop.signal,
+          onStreaming: streamingThrottle((text) => emit({ kind: 'streaming', botId, text })),
+          onEntry: (entry) => emit({ kind: 'entry', botId, entry }),
+          onActivity: (activity) => emit({ kind: 'activity', botId, activity }),
+          trace: {
+            title: strings().harness.chat.traceTitle,
+            inputs: read.map((entry) => lineOf(entry, brain.name)),
+            compaction,
+          },
+          previousTrace,
+          onTrace: (trace) => {
+            emit({ kind: 'trace', botId, trace })
+            const usage = trace.steps[0]?.usage
+            if (!usage || counted.measured) return
+            counted = withMeasure(counted, usage)
+            tokensPerChar.set(botId, counted.tokensPerChar)
+            emit({ kind: 'context', botId, context: counted })
+          },
+        })
       const maxSteps = limits().chatSteps
-      const { finishReason } = await runTurn({
-        store,
-        botId,
-        transcriptId: botId,
-        runId,
-        model: runModel(main, brain.model, options.models),
-        system,
-        messages,
-        tools,
-        maxSteps,
-        silenceSeconds: limits().modelSilenceSeconds,
-        stopSignal: stop.signal,
-        onStreaming: streamingThrottle((text) => emit({ kind: 'streaming', botId, text })),
-        onEntry: (entry) => emit({ kind: 'entry', botId, entry }),
-        onActivity: (activity) => emit({ kind: 'activity', botId, activity }),
-        trace: {
-          title: strings().harness.chat.traceTitle,
-          inputs: read.map((entry) => lineOf(entry, brain.name)),
-          compaction,
-        },
-        onTrace: (trace) => {
-          emit({ kind: 'trace', botId, trace })
-          const usage = trace.steps[0]?.usage
-          if (!usage || counted.measured) return
-          counted = withMeasure(counted, usage)
-          tokensPerChar.set(botId, counted.tokensPerChar)
-          emit({ kind: 'context', botId, context: counted })
-        },
-      })
+      const firstRun = await runTurnWith(first, maxSteps)
+      const { closing, finishReason } = firstRun
       if (isDebug) emit({ kind: 'context', botId, context: chatInput(botId).context }) // with this turn's reply in it
       if (finishReason === 'tool-calls') throw new Error(strings().harness.chat.outOfSteps(maxSteps))
+      const didAct = store.range(botId, before + 1).some((entry) => entry.kind === 'tool')
+      const promised = closing !== undefined && PROMISE_TO_ACT.test(closing.text) && !/[？?]\s*$/.test(closing.text)
+      if (finishReason === 'stop' && promised && !didAct) {
+        const again = chatInput(botId)
+        const { finishReason: continued } = await runTurnWith(
+          { ...again, messages: [...again.messages, { role: 'user', content: CONTINUE_NOTE }] },
+          CONTINUE_STEPS,
+          firstRun.trace,
+        )
+        if (continued === 'tool-calls') throw new Error(strings().harness.chat.outOfSteps(CONTINUE_STEPS))
+      }
     } catch (error) {
       if (!stop.signal.aborted) throw error
     } finally {
