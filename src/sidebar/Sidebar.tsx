@@ -1,12 +1,14 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react'
 import { type Bot, newBotId } from '../../shared/bot'
+import type { NengyongBotBridge } from '../../shared/bridge'
 import type { SidebarState } from '../../shared/sidebar'
 import { CreateBotDialog } from '../bot/CreateBotDialog'
 import type { Thread } from '../harnessState'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { ContextMenu } from '../ui/ContextMenu'
 import { PANEL_TRANSITION } from '../ui/motion'
+import { useHotkey } from '../ui/useHotkey'
 import { useNow } from '../ui/useNow'
 import { ELAPSED_REFRESH_MS } from '../elapsedLabel'
 import { BotStatusCard, type CardAnchor } from './BotStatusCard'
@@ -33,6 +35,7 @@ interface Props {
   onLayout: (next: SidebarLayout) => void
   onUsage: () => void
   onSettings: () => void
+  onSearchChats: NengyongBotBridge['searchChats']
   mainBadge?: ReactNode
   newBotName?: string
 }
@@ -51,11 +54,13 @@ export function Sidebar({
   onLayout,
   onUsage,
   onSettings,
+  onSearchChats,
   mainBadge,
   newBotName,
 }: Props) {
   const menus = useSidebarMenus()
   const [creating, setCreating] = useState(false)
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0)
   const [peeking, setPeeking] = useState<{ botId: string; anchor: CardAnchor } | null>(null)
   const now = useNow(ELAPSED_REFRESH_MS) // a bot falls asleep without an event saying so
   const statusOf = (botId: string) =>
@@ -77,7 +82,21 @@ export function Sidebar({
   if (prevCollapsed !== isCollapsed) {
     setPrevCollapsed(isCollapsed)
     setMorphing(true)
+    if (isCollapsed) setSearchFocusNonce(0)
   }
+
+  const isMacPlatform = isMac || /Mac/i.test(navigator.platform)
+  // event.code, not event.key: on macOS Option+F yields 'ƒ' as key and would type it into a focused field
+  useHotkey((event) => {
+    if (event.code !== 'KeyF' || event.shiftKey) return
+    const isPrimary =
+      (isMacPlatform ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey
+    const isAlt = event.altKey && !event.metaKey && !event.ctrlKey
+    if (!isPrimary && !isAlt) return
+    event.preventDefault()
+    if (isCollapsed) onLayout({ collapsed: false, width })
+    setSearchFocusNonce((nonce) => nonce + 1)
+  })
 
   const listWidth = isCollapsed ? 0 : shownWidth
 
@@ -125,6 +144,7 @@ export function Sidebar({
         openBotMenu: menus.openBotMenu,
         openSectionMenu: menus.openSectionMenu,
         letGo: (bot) => menus.setConfirmation(letGoConfirmation(bot, onSidebarChange)),
+        searchChats: onSearchChats,
         mainBadge,
       }}
     >
@@ -153,7 +173,7 @@ export function Sidebar({
                 className="relative h-full before:pointer-events-none before:absolute before:inset-x-0 before:top-[60px] before:bottom-0 before:border-t before:border-l before:border-line"
                 style={{ width: shownWidth }}
               >
-                <SidebarList onCreate={() => setCreating(true)} />
+                <SidebarList isMac={isMac} searchFocusNonce={searchFocusNonce} onCreate={() => setCreating(true)} />
               </div>
             </motion.div>
           )}

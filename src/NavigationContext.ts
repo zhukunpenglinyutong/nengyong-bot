@@ -5,6 +5,7 @@ import type { SkillFilesTarget } from './skills/SkillFilesDialog'
 /** Where a click deep in the chat, the island or the panel takes the user; the desktop and a device each go there their own way. */
 export interface Navigation {
   openBot: (botId: string) => void
+  openMessage: (botId: string, seq: number, query?: string) => void // opens the bot, scrolls to that message, and highlights matched terms
   openDuty: (botId: string, page: DutyPage) => void // in a dialog over the app
   openFlow: (botId: string, flowId: string) => void // in a dialog over the app, among the bot's other flows
   openFlows: () => void // the list of the open bot's flows, in the panel's abilities tab

@@ -1,5 +1,6 @@
 import { createContext, type MouseEvent, type PointerEvent, type ReactNode, useContext } from 'react'
 import type { Bot } from '../../shared/bot'
+import type { NengyongBotBridge } from '../../shared/bridge'
 import type { Section, SidebarState } from '../../shared/sidebar'
 import type { Thread } from '../harnessState'
 import type { BotStatus } from './botStatus'
@@ -20,6 +21,7 @@ interface SidebarContextValue {
   openBotMenu: (event: MouseEvent, bot: Bot, canRename?: boolean) => void
   openSectionMenu: (event: MouseEvent, section: Section) => void
   letGo: (bot: Bot) => void // asks before it leaves for the recycle bin
+  searchChats: NengyongBotBridge['searchChats']
   mainBadge: ReactNode
 }
 

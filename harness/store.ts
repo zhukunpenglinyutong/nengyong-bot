@@ -9,6 +9,7 @@ import { dutyOf } from '../shared/duty'
 import { strings } from '../shared/strings'
 import { SidebarState } from '../shared/sidebar'
 import { TaskProcess } from '../shared/taskProcess'
+import { createChatSearch } from './chatSearch'
 import { type BotBrain, type EntryInput, HarnessState, Task, type UsageCall, UsageRun } from './types'
 
 // The manager starts with a fixed duty as the main bot; every other bot is shaped by its name and the user.
@@ -35,6 +36,59 @@ const MIGRATIONS = [
   'select 1; -- bot skills, and entries of kind skill-answer',
   'select 1; -- bot duties, and entries of kind duty-answer',
   'create table task_processes (task_id text primary key, data text not null) strict;',
+  `create table chat_text (
+     id integer primary key,
+     transcript_id text not null,
+     seq integer not null,
+     kind text not null,
+     at integer not null,
+     text text not null,
+     unique (transcript_id, seq)
+   ) strict;
+   create index chat_text_by_at on chat_text (at desc, seq desc);
+   create index chat_text_by_transcript on chat_text (transcript_id, at desc, seq desc);
+   create virtual table chat_text_fts using fts5(
+     text, content='chat_text', content_rowid='id', tokenize='trigram'
+   );
+   create trigger chat_text_ai after insert on chat_text begin
+     insert into chat_text_fts(rowid, text) values (new.id, new.text);
+   end;
+   create trigger chat_text_ad after delete on chat_text begin
+     insert into chat_text_fts(chat_text_fts, rowid, text) values ('delete', old.id, old.text);
+   end;
+   create trigger entries_to_chat_text after insert on entries
+   when case when json_valid(new.data) then json_extract(new.data, '$.kind') in ('user', 'bot', 'from-bot', 'routine', 'task-result') end
+     and not exists (select 1 from tasks where tasks.id = new.transcript_id)
+   begin
+     insert into chat_text (transcript_id, seq, kind, at, text) values (
+       new.transcript_id,
+       new.seq,
+       json_extract(new.data, '$.kind'),
+       coalesce(json_extract(new.data, '$.at'), 0),
+       case json_extract(new.data, '$.kind')
+         when 'task-result' then coalesce(json_extract(new.data, '$.title'), '') || char(10) || coalesce(json_extract(new.data, '$.text'), '')
+         else coalesce(json_extract(new.data, '$.text'), '') end
+     );
+   end;
+   create trigger entries_out_of_chat_text after delete on entries begin
+     delete from chat_text where transcript_id = old.transcript_id and seq = old.seq;
+   end;
+   create trigger deleted_out_of_chat_text after insert on deleted begin
+     delete from chat_text where transcript_id = new.transcript_id and seq = new.seq;
+   end;
+   insert into chat_text (transcript_id, seq, kind, at, text)
+   select
+     transcript_id,
+     seq,
+     json_extract(data, '$.kind'),
+     coalesce(json_extract(data, '$.at'), 0),
+     case json_extract(data, '$.kind')
+       when 'task-result' then coalesce(json_extract(data, '$.title'), '') || char(10) || coalesce(json_extract(data, '$.text'), '')
+       else coalesce(json_extract(data, '$.text'), '') end
+   from entries
+   where case when json_valid(data) then json_extract(data, '$.kind') in ('user', 'bot', 'from-bot', 'routine', 'task-result') end
+     and not exists (select 1 from tasks where tasks.id = entries.transcript_id)
+     and not exists (select 1 from deleted where deleted.transcript_id = entries.transcript_id and deleted.seq = entries.seq);`,
 ]
 
 // entries stay as written; a message the user deleted is listed in `deleted` and every read of messages skips it
@@ -213,6 +267,7 @@ export function createStore(file: string) {
     },
     /** The transcript without the tool audit trail: filtered in SQL, so tool outputs are never loaded. */
     history: (transcriptId: string) => parseRows(Entry, readHistory.all(transcriptId)),
+    search: createChatSearch(db),
     /** Entries `from`..`to` by seq (to the end by default), tool records included. */
     range: (transcriptId: string, from: number, to = Number.MAX_SAFE_INTEGER) =>
       parseRows(Entry, readRange.all(transcriptId, from, to)),

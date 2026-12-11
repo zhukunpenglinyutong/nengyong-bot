@@ -106,6 +106,7 @@ export function createRemoteBridge(): { bridge: NengyongBotBridge; connection: C
     deleteMiniApp: (botId, miniAppId) => call('deleteMiniApp', [botId, miniAppId]),
     miniAppHtml: (botId, miniAppId, version) => call('miniAppHtml', [botId, miniAppId, version]),
     history: (botId) => call('history', [botId]),
+    searchChats: desktopOnly,
     deleteMessages: (botId, seqs) => call('deleteMessages', [botId, seqs]),
     previews: () => call('previews', []),
     panel: (botId) => call('panel', [botId]),

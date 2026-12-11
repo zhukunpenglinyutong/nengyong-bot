@@ -111,6 +111,7 @@ export function PhoneApp({ bridge, connection, initialSidebar }: Props) {
     front && front.botId === bot?.id ? thread.panel.miniApps.find((app) => app.id === front.miniAppId) : undefined
   const navigation = {
     openBot,
+    openMessage: (id: string) => openBot(id),
     openDuty: (dutyBotId: string, page: DutyPage) => setAbility({ kind: 'duty', botId: dutyBotId, page }),
     openFlow: (flowBotId: string, flowId: string) => setAbility({ kind: 'flow', botId: flowBotId, flowId }),
     openFlows: panelNav.openFlows,

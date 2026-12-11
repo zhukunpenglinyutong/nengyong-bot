@@ -33,6 +33,7 @@ import { demoConnectors } from './demoConnectors'
 import { demoContext, demoTraces } from './demoDebug'
 import { DEMO_MINI_APP_FILES } from './demoMiniApps'
 import { DEMO_PROCESSES } from './demoProcesses'
+import { demoSearchChats } from './demoSearch'
 import { DEMO_SKILL_FILES, demoOffer, demoSkills, demoUpload } from './demoSkills'
 import { demoUsage } from './demoUsage'
 import { pendingDecisions, quotedText } from '../../shared/decisions'
@@ -269,6 +270,12 @@ export function createDemoBridge(): NengyongBotBridge {
     },
     miniAppHtml: async (_botId, miniAppId, version) => pageOf(miniAppId, version),
     history: async (botId) => transcripts.get(botId) ?? [],
+    searchChats: async (request) =>
+      demoSearchChats(
+        transcripts,
+        request,
+        sidebar?.bots.map((bot) => bot.id),
+      ),
     deleteMessages: async (botId, seqs) => {
       transcripts.set(
         botId,

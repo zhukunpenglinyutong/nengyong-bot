@@ -38,6 +38,7 @@ const renderBadge = (bot: Bot, { entries = [], panel = PANEL }: { entries?: Entr
     <NavigationContext
       value={{
         openBot: vi.fn(),
+        openMessage: vi.fn(),
         openFlow,
         openFlows: vi.fn(),
         openDuty: vi.fn(),

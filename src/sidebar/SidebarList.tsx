@@ -1,29 +1,28 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { type MouseEvent, type ReactNode, useState } from 'react'
+import { type MouseEvent, type ReactNode, useId, useState } from 'react'
 import { BOT_NAME_MAX, type Bot, MAIN_BOT_ID } from '../../shared/bot'
 import { SECTION_NAME_MAX, unreadTotal } from '../../shared/sidebar'
-import { ELAPSED_REFRESH_MS } from '../elapsedLabel'
+import { strings } from '../../shared/strings'
+import { inSidebarOrder, sidebarView } from '../sidebarView'
+import { Collapsible } from '../ui/Collapsible'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
-import { Collapsible } from '../ui/Collapsible'
 import { EASE_SHARP } from '../ui/motion'
-import { useNow } from '../ui/useNow'
-import { nextRoutineOf } from '../nextRoutineOf'
-import { whenLabel } from '../timeLabel'
+import { BOT_DRAG_TYPE, BotRow } from './BotRow'
 import { DOT_LABELS, dotKindOf } from './botStatus'
 import { InlineRename } from './InlineRename'
+import { RecentSearchesPopover } from './RecentSearchesPopover'
+import { SearchResults } from './SearchResults'
 import { useBotEntry, useSidebar } from './SidebarContext'
-import { inSidebarOrder, sidebarView } from '../sidebarView'
+import { SidebarSearch } from './SidebarSearch'
 import { StatusAvatar } from './StatusAvatar'
 import { StatusDot } from './StatusDot'
-import { StatusLine } from './StatusLine'
 import { HIDDEN_NAME, moveToSection, renameSection, toggleSection } from './sidebarState'
 import { cappedCount, UnreadBadge } from './UnreadBadge'
-import { strings } from '../../shared/strings'
+import { useSidebarSearch } from './useSidebarSearch'
 
 const PIN_PITCH = 102
 const PIN_GAP = 6
-const BOT_DRAG_TYPE = 'application/x-nengyongbot-bot'
 const STATUS_FILTERS = ['busy', 'deciding', 'failed'] as const
 const FILTERS = ['unread', ...STATUS_FILTERS, 'asleep'] as const
 type Filter = (typeof FILTERS)[number]
@@ -35,12 +34,23 @@ const FILTER_LABELS: Record<Filter, string> = {
   asleep: DOT_LABELS.asleep,
 }
 
-/** The bot list beside the rail: a search field over the matching bots, the unread, at work, failed or sleeping bots, or every section. */
-export function SidebarList({ onCreate }: { onCreate: () => void }) {
+/** The bot list beside the rail: a search field over the matching bots and chats, status filters, or every section. */
+export function SidebarList({
+  isMac,
+  searchFocusNonce,
+  onCreate,
+}: {
+  isMac: boolean
+  searchFocusNonce: number
+  onCreate: () => void
+}) {
   const { sidebar, statusOf, letGo } = useSidebar()
-  const [query, setQuery] = useState('')
+  const listId = useId()
+  const recentId = useId()
+  const search = useSidebarSearch()
   const [filter, setFilter] = useState<{ kind: Filter; matchedWhenPressed: string[] } | null>(null)
-  const needle = query.trim()
+  const { needle } = search
+
   const isMatch = (kind: Filter, bot: Bot) => {
     switch (kind) {
       case 'unread':
@@ -63,41 +73,71 @@ export function SidebarList({ onCreate }: { onCreate: () => void }) {
     setFilter((current) =>
       current?.kind === kind ? null : { kind, matchedWhenPressed: matching(kind).map((bot) => bot.id) },
     )
+  const shortcutHint = isMac || /Mac/i.test(navigator.platform) ? '⌘F' : 'Ctrl+F'
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       {/* the macOS window buttons reach 16px past the rail (trafficLightPosition in electron/main.ts) */}
-      <div className="drag flex h-[60px] shrink-0 items-center gap-1 pr-2 pl-8">
-        <div className="no-drag flex h-7 min-w-0 flex-1 items-center gap-1 rounded-full bg-surface pr-0.5 pl-2.5 text-muted shadow-card">
-          <label className="flex min-w-0 flex-1 items-center gap-1.5">
-            <Icon name="search" size={14} />
-            <input
-              type="search"
-              aria-label={strings().sidebar.list.search}
-              placeholder={strings().sidebar.list.searchPlaceholder}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && !event.nativeEvent.isComposing) setQuery('')
-              }}
-              className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-muted"
-            />
-          </label>
-          <AnimatePresence initial={false}>
-            {!needle &&
-              FILTERS.filter((kind) => counts[kind] > 0).map((kind) => (
-                <FilterChip
-                  key={kind}
-                  kind={kind}
-                  count={counts[kind]}
-                  isOn={filter?.kind === kind}
-                  onToggle={() => toggleFilter(kind)}
-                />
-              ))}
-          </AnimatePresence>
+      <div className="shrink-0">
+        <div className="drag flex h-[60px] items-center gap-1 pr-2 pl-8">
+          <SidebarSearch
+            query={search.query}
+            shortcutHint={shortcutHint}
+            focusNonce={searchFocusNonce}
+            isFocused={search.isFocused}
+            listId={needle ? listId : search.showRecent ? recentId : undefined}
+            activeDescendantId={search.activeId}
+            onChange={search.changeQuery}
+            onFocus={search.focus}
+            onBlur={search.blur}
+            onNavigate={needle || search.showRecent ? search.navigate : undefined}
+          >
+            <AnimatePresence initial={false}>
+              {!needle &&
+                FILTERS.filter((kind) => counts[kind] > 0).map((kind) => (
+                  <FilterChip
+                    key={kind}
+                    kind={kind}
+                    count={counts[kind]}
+                    isOn={filter?.kind === kind}
+                    onToggle={() => toggleFilter(kind)}
+                  />
+                ))}
+            </AnimatePresence>
+          </SidebarSearch>
+          <IconButton icon="plus" label={strings().sidebar.list.newBot} onClick={onCreate} className="no-drag" />
         </div>
-        <IconButton icon="plus" label={strings().sidebar.list.newBot} onClick={onCreate} className="no-drag" />
+        <AnimatePresence>
+          {search.showRecent && (
+            <RecentSearchesPopover
+              listId={recentId}
+              terms={search.recent}
+              activeId={search.activeId}
+              onPick={search.pickRecent}
+              onRemove={search.removeRecent}
+              onClear={search.clearRecent}
+            />
+          )}
+        </AnimatePresence>
       </div>
-      {needle && <SearchResults query={needle} />}
+      {needle && (
+        <SearchResults
+          listId={listId}
+          query={needle}
+          matchingBots={search.matchingBots}
+          chatGroups={search.chatGroups}
+          detailBot={search.detailBot}
+          detailCount={search.detailCount}
+          detailHits={search.detailHits}
+          isLoading={search.isLoading}
+          error={search.error}
+          activeId={search.activeId}
+          onSelectBot={search.recordRecent}
+          onOpenGroup={search.openDetail}
+          onCloseDetail={search.closeDetail}
+          onOpenMessage={search.openMessage}
+        />
+      )}
       {!needle && filter && (
         <FilteredBots
           label={FILTER_LABELS[filter.kind]}
@@ -196,23 +236,6 @@ function FilteredBots({
           <BotRow key={bot.id} bot={bot} dimmed={sidebar.hidden.includes(bot.id)} />
         ),
       )}
-    </div>
-  )
-}
-
-/** Every bot whose name holds the query, in the order the sections show them, the hidden ones last and dimmed. */
-function SearchResults({ query }: { query: string }) {
-  const { sidebar } = useSidebar()
-  const needle = query.toLowerCase()
-  const found = inSidebarOrder(sidebar).filter((bot) => bot.name.toLowerCase().includes(needle))
-  return (
-    <div className="flex-1 overflow-y-auto px-2 pb-4">
-      {found.length === 0 && (
-        <p className="px-3 py-10 text-center text-sm text-muted">{strings().sidebar.list.noMatch(query)}</p>
-      )}
-      {found.map((bot) => (
-        <BotRow key={bot.id} bot={bot} dimmed={sidebar.hidden.includes(bot.id)} />
-      ))}
     </div>
   )
 }
@@ -327,73 +350,6 @@ function PinnedBot({ bot }: { bot: Bot }) {
       </span>
       {bot.id === MAIN_BOT_ID && mainBadge}
       <UnreadBadge count={entry.unread} className="absolute top-2 right-3" />
-    </button>
-  )
-}
-
-function BotRow({ bot, dimmed = false }: { bot: Bot; dimmed?: boolean }) {
-  const { thread, openBotMenu } = useSidebar()
-  const entry = useBotEntry(bot)
-  const now = useNow(ELAPSED_REFRESH_MS)
-  const { preview, panel } = thread(bot.id)
-  const next = entry.status.kind === 'idle' ? nextRoutineOf(panel.routines) : undefined
-  const avatar = (
-    <span data-dimmed={dimmed || undefined} className="data-dimmed:opacity-50">
-      <StatusAvatar bot={bot} size={36} dotSize={14} status={entry.status} />
-    </span>
-  )
-  const status = <StatusLine status={entry.status} preview={preview} unread={entry.unread} now={now} />
-  if (entry.isEditing) {
-    return (
-      <div className="group flex w-full items-center gap-3 rounded-lg bg-hover px-2.5 py-2">
-        {avatar}
-        <span className="flex min-w-0 flex-1 flex-col leading-[1.4]">
-          <InlineRename
-            value={bot.name}
-            label={strings().sidebar.list.botName}
-            maxLength={BOT_NAME_MAX}
-            onDone={entry.rename}
-            className="text-md"
-          />
-          {status}
-        </span>
-      </div>
-    )
-  }
-  return (
-    <button
-      data-bot={bot.id}
-      aria-current={entry.isActive}
-      onClick={entry.select}
-      onContextMenu={(event) => openBotMenu(event, bot)}
-      draggable={!dimmed}
-      onDragStart={(event) => {
-        event.dataTransfer.setData(BOT_DRAG_TYPE, bot.id)
-        event.dataTransfer.effectAllowed = 'move'
-      }}
-      {...entry.peekHandlers}
-      className="group flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 aria-current:bg-hover"
-    >
-      {avatar}
-      <span className="flex min-w-0 flex-1 flex-col leading-[1.4]">
-        <span className="flex min-w-0 items-center gap-2">
-          <span
-            data-unread={entry.unread > 0 || undefined}
-            data-asleep={entry.status.kind === 'asleep' || undefined}
-            className="flex-1 truncate text-md data-asleep:text-soft data-unread:font-semibold"
-          >
-            {bot.name}
-          </span>
-          {next && (
-            <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted tabular-nums">
-              <Icon name="clock" size={12} />
-              <span className="sr-only">{strings().sidebar.list.nextRoutine}</span>
-              {whenLabel(next.nextRunAt, now)}
-            </span>
-          )}
-        </span>
-        {status}
-      </span>
     </button>
   )
 }

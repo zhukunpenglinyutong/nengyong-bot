@@ -21,6 +21,7 @@ const bridge: NengyongBotBridge = {
   deleteMiniApp: (botId, miniAppId) => ipcRenderer.invoke('nengyongbot:deleteMiniApp', botId, miniAppId),
   miniAppHtml: (botId, miniAppId, version) => ipcRenderer.invoke('nengyongbot:miniAppHtml', botId, miniAppId, version),
   history: (botId) => ipcRenderer.invoke('nengyongbot:history', botId),
+  searchChats: (request) => ipcRenderer.invoke('nengyongbot:searchChats', request),
   deleteMessages: (botId, seqs) => ipcRenderer.invoke('nengyongbot:deleteMessages', botId, seqs),
   previews: () => ipcRenderer.invoke('nengyongbot:previews'),
   panel: (botId) => ipcRenderer.invoke('nengyongbot:panel', botId),

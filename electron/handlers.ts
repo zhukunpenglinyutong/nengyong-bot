@@ -2,6 +2,7 @@ import path from 'node:path'
 import { app, type BrowserWindow, shell } from 'electron'
 import { z } from 'zod'
 import { createHarness } from '../harness/agent'
+import { searchChatsFor } from '../harness/chatSearch'
 import { welcome } from '../harness/duty'
 import {
   LIBRARY_TEXT_MAX_BYTES,
@@ -28,6 +29,7 @@ import { createSkills } from '../harness/skills'
 import { usageView } from '../harness/usage'
 import { createWorkspace } from '../harness/workspace'
 import { BotId, MAIN_BOT_ID } from '../shared/bot'
+import { ChatSearchRequest } from '../shared/chatSearch'
 import {
   type HarnessEvent,
   type McpConfigView,
@@ -165,6 +167,7 @@ export function createHandlers({ home, dataDir, store, emit, window, onLanguageC
     miniAppHtml: (botId, miniAppId, version) =>
       miniAppHtml(store, workspace, BotId.parse(botId), MiniAppId.parse(miniAppId), Version.parse(version)),
     history: (botId) => store.history(BotId.parse(botId)),
+    searchChats: (request) => searchChatsFor(store.search, ChatSearchRequest.parse(request), store.get().roster),
     deleteMessages: (botId, seqs) => store.deleteMessages(BotId.parse(botId), Seqs.parse(seqs)),
     previews: () =>
       Object.fromEntries(

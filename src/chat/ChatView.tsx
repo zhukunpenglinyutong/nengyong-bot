@@ -39,6 +39,7 @@ interface Props {
   bot: Bot
   sidebar: SidebarState // its bots resolve [name](bot:id) mentions in replies; an @ in the message box offers them
   thread: Thread
+  focus?: { seq: number; query?: string; nonce: number } // jumped to from chat search: scroll to it, flash row, and highlight terms
   streamedReplies: StreamedReplies
   bubbleColor?: string // fills the user's bubbles; without one they are ink
   sendKey: SendKey
@@ -69,6 +70,7 @@ export function ChatView({
   bot,
   sidebar,
   thread,
+  focus,
   streamedReplies,
   bubbleColor,
   sendKey,
@@ -224,6 +226,8 @@ export function ChatView({
               key={bot.id}
               messages={messages}
               botId={bot.id}
+              focus={focus}
+              onFocusScroll={scroll.release}
               streamedReplies={streamedReplies}
               bubbleColor={bubbleColor}
               selection={selection}

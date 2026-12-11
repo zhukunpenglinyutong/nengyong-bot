@@ -135,6 +135,7 @@ it('shows each line of an old one-paragraph instruction as its own paragraph', (
 function renderDuty(tab: ReactNode) {
   const navigation = {
     openBot: vi.fn(),
+    openMessage: vi.fn(),
     openDuty: vi.fn(),
     openFlow: vi.fn(),
     openFlows: vi.fn(),

@@ -344,7 +344,7 @@ describe('sidebar rail', () => {
 })
 
 describe('sidebar search', () => {
-  const search = () => screen.getByRole('searchbox', { name: '搜索 Bot' })
+  const search = () => screen.getByRole('searchbox', { name: '搜索 Bot 和聊天记录' })
 
   it('counts the unread replies in the search field and lists only those bots while the count is pressed', async () => {
     const { user } = renderDemoApp()
@@ -401,14 +401,69 @@ describe('sidebar search', () => {
   it('says so when nothing matches', async () => {
     const { user } = renderDemoApp()
     await user.type(search(), '不存在的名字')
-    expect(screen.getByText('没有找到「不存在的名字」')).toBeInTheDocument()
+    expect(await screen.findByText('没有找到「不存在的名字」')).toBeInTheDocument()
   })
 
-  it('clears with Escape and brings the sections back', async () => {
+  it('clears with Escape and brings the sections back, then blurs on the second Escape', async () => {
     const { user } = renderDemoApp()
     await user.type(search(), 'g{Escape}')
     expect(search()).toHaveValue('')
+    expect(search()).toHaveFocus()
     expect(section('我的 App')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(search()).not.toHaveFocus()
+  })
+
+  it('focuses the search field from the chat composer on Option+F without typing into the composer', async () => {
+    const { user } = renderDemoApp()
+    const composer = screen.getByRole('textbox', { name: /说点什么/ })
+    await user.click(composer)
+    await user.type(composer, '你好')
+    const event = new KeyboardEvent('keydown', {
+      code: 'KeyF',
+      key: 'ƒ',
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    fireEvent(composer, event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(search()).toHaveFocus()
+    expect(composer).toHaveTextContent('你好')
+    expect(composer).not.toHaveTextContent('ƒ')
+  })
+
+  it('expands a collapsed sidebar and focuses the search field on Option+F', async () => {
+    const { user } = renderDemoApp()
+    await user.click(screen.getByRole('button', { name: '收起侧边栏' }))
+    expect(screen.queryByRole('searchbox', { name: '搜索 Bot 和聊天记录' })).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { code: 'KeyF', key: 'ƒ', altKey: true })
+    expect(await screen.findByRole('searchbox', { name: '搜索 Bot 和聊天记录' })).toHaveFocus()
+  })
+
+  it('focuses the search field and opens the recent popover on Ctrl+F / Cmd+F', async () => {
+    const { user } = renderDemoApp()
+    const composer = screen.getByRole('textbox', { name: /说点什么/ })
+    await user.click(composer)
+    const event = new KeyboardEvent('keydown', {
+      code: 'KeyF',
+      key: 'f',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    fireEvent(composer, event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(search()).toHaveFocus()
+    expect(screen.getByRole('region', { name: '最近在搜' })).toBeInTheDocument()
+  })
+
+  it('ignores Option+F while an input method is composing', async () => {
+    const { user } = renderDemoApp()
+    const composer = screen.getByRole('textbox', { name: /说点什么/ })
+    await user.click(composer)
+    fireEvent.keyDown(composer, { code: 'KeyF', key: 'f', altKey: true, isComposing: true })
+    expect(search()).not.toHaveFocus()
   })
 
   it('opens a bot picked from the results', async () => {

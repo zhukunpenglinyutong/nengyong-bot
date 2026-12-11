@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { AttachmentFile } from './attachment'
 import type { BackupSnapshotView, BackupTargetInput, BackupView, SavedBackupTarget } from './backup'
 import { Bot, type NewBot, type SectionByName } from './bot'
+import type { ChatSearchRequest, ChatSearchResult } from './chatSearch'
 import type { ContextView, Trace } from './debug'
 import type { DevicesView, PairingRequest } from './devices'
 import type { Duty } from './duty'
@@ -39,6 +40,7 @@ export interface NengyongBotBridge {
   deleteMiniApp: (botId: string, miniAppId: string) => Promise<void> // its versions and data too
   miniAppHtml: (botId: string, miniAppId: string, version: number) => Promise<string> // one file that runs offline, to export
   history: (botId: string) => Promise<Entry[]>
+  searchChats: (request: ChatSearchRequest) => Promise<ChatSearchResult> // user and bot messages across active roster bots
   deleteMessages: (botId: string, seqs: number[]) => Promise<void> // user and bot messages of its chat; gone from every read, the model's included
   previews: () => Promise<Record<string, Preview>> // of every bot, for the sidebar before its chat is read
   panel: (botId: string) => Promise<PanelData> // the right-hand panel of one bot

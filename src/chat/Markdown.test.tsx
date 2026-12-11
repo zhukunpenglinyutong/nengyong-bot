@@ -26,6 +26,7 @@ function renderReply(text: string, openFile = vi.fn(), openSkill = vi.fn()) {
     <NavigationContext
       value={{
         openBot: vi.fn(),
+        openMessage: vi.fn(),
         openFlow: vi.fn(),
         openFlows: vi.fn(),
         openDuty: vi.fn(),

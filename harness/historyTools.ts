@@ -2,6 +2,7 @@ import { tool } from 'ai'
 import { z } from 'zod'
 import { BOT_ID_PATTERN } from '../shared/bot'
 import type { Entry } from '../shared/bridge'
+import { CHAT_TEXT_KINDS } from '../shared/chatSearch'
 import type { Limits } from '../shared/limits'
 import { TIMEZONE } from '../shared/timezone'
 import type { Store } from './store'
@@ -23,26 +24,18 @@ export function historyTools(store: Store, { searchPreviewChars, readWindowChars
   return {
     search_history: tool({
       description:
-        '在所有 Bot 的历史对话里按关键词搜索（不区分大小写），返回最近的匹配。每条带 ref，要看当时的上下文用 read_history 打开。',
+        '在所有 Bot 的历史对话里按关键词搜索（不区分大小写，空格分开的几个词都要出现），返回最近的匹配。每条带 ref，要看当时的上下文用 read_history 打开。',
       inputSchema: z.object({ query: z.string().min(1), botId: z.string().optional() }),
       execute: async ({ query, botId: only }) => {
-        const needle = query.toLowerCase()
         const state = store.get()
         const ids = only ? [only] : Object.keys(state.bots)
-        const hits = ids.flatMap((id) =>
-          store
-            .history(id)
-            .flatMap((entry) =>
-              'text' in entry && entry.text.toLowerCase().includes(needle) ? [{ id, entry, text: entry.text }] : [],
-            ),
-        )
-        return hits
-          .toSorted((a, b) => a.entry.at - b.entry.at)
-          .slice(-20)
-          .map(({ id, entry, text }) => {
-            const name = state.bots[id]?.name ?? id
-            return { bot: name, ...historyItem(state, id, name, entry, preview(text)) }
-          })
+        const { rows } = store.search.hits({ query, kinds: CHAT_TEXT_KINDS, transcriptIds: ids, limit: 20 })
+        return rows.toReversed().flatMap((row) => {
+          const [entry] = store.range(row.transcriptId, row.seq, row.seq)
+          if (!entry || !('text' in entry)) return []
+          const name = state.bots[row.transcriptId]?.name ?? row.transcriptId
+          return [{ bot: name, ...historyItem(state, row.transcriptId, name, entry, preview(entry.text)) }]
+        })
       },
     }),
     read_history: tool({

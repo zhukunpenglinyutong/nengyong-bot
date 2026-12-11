@@ -84,6 +84,12 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
   const [skillFiles, setSkillFiles] = useState<SkillFilesTarget | null>(null)
   const [ability, setAbility] = useState<OpenedAbility | null>(null)
   const [libraryFile, setLibraryFile] = useState<{ botId: string; path: string } | null>(null)
+  const [focusedMessage, setFocusedMessage] = useState<{
+    botId: string
+    seq: number
+    query?: string
+    nonce: number
+  } | null>(null)
   const [drafts] = useState(createDrafts)
   const [sidebar, setSidebar] = useState(() => {
     const now = Date.now()
@@ -103,6 +109,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
   const openBot = (id: string) => {
     const now = Date.now()
     setBotId(id)
+    setFocusedMessage(null)
     panelNav.showList()
     setSidebar((state) => markSeen(setUnread(state, id, false), [bot.id, id], now))
     notices.seen(id)
@@ -188,6 +195,11 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
   const viewing = front?.botId === bot.id ? thread.panel.miniApps.find((app) => app.id === front.miniAppId) : undefined
   const navigation = {
     openBot,
+    openMessage(id: string, seq: number, query?: string) {
+      openBot(id)
+      if (id === MAIN_BOT_ID && guide.page === 'guide') guide.changePage('chat')
+      setFocusedMessage((current) => ({ botId: id, seq, query, nonce: (current?.nonce ?? 0) + 1 }))
+    },
     openDuty: (dutyBotId: string, page: DutyPage) => setAbility({ kind: 'duty', botId: dutyBotId, page }),
     openFlow: (flowBotId: string, flowId: string) => setAbility({ kind: 'flow', botId: flowBotId, flowId }),
     openFlows: panelNav.openFlows,
@@ -220,6 +232,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                   onToggle={() => setCollapsed((isCollapsed) => !isCollapsed)}
                   onUsage={() => settings.open('usage')}
                   onSettings={() => settings.open('model')}
+                  onSearchChats={bridge.searchChats}
                   onLayout={(next) => {
                     setCollapsed(next.collapsed)
                     if (!next.collapsed) setSidebarWidth(next.width)
@@ -243,6 +256,11 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
                     bot={bot}
                     sidebar={sidebar}
                     thread={thread}
+                    focus={
+                      focusedMessage?.botId === bot.id
+                        ? { seq: focusedMessage.seq, query: focusedMessage.query, nonce: focusedMessage.nonce }
+                        : undefined
+                    }
                     streamedReplies={harness.streamedReplies}
                     bubbleColor={preferences.accent === 'bot' ? bot.color : undefined}
                     sendKey={preferences.sendKey}

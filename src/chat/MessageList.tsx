@@ -24,6 +24,8 @@ import { strings } from '../../shared/strings'
 interface Props {
   messages: Message[]
   botId: string
+  focus?: { seq: number; query?: string; nonce: number }
+  onFocusScroll?: () => void
   streamedReplies: StreamedReplies
   bubbleColor?: string // fills the user's bubbles; without one they are ink
   selection: Selection | null // null: not in selection mode
@@ -63,6 +65,8 @@ function MessageItem({
   message,
   previous,
   botId,
+  focus,
+  onFocusScroll,
   streamedReplies,
   bubbleColor,
   selection,
@@ -78,6 +82,8 @@ function MessageItem({
     seq,
     isSelecting: selection !== null,
     isSelected: seq !== undefined && selection !== null && selection.seqs.includes(seq),
+    focusNonce: seq !== undefined && focus?.seq === seq ? focus.nonce : undefined,
+    onFocusScroll,
     enter,
     onSelection,
   })
@@ -135,7 +141,11 @@ function MessageItem({
                 data-user-bubble=""
                 className="rounded-2xl bg-ink px-3.5 py-2.5 wrap-anywhere whitespace-pre-wrap text-canvas data-tinted:text-white [&_[data-mention]]:font-semibold [&_[data-mention]]:text-inherit!"
               >
-                <MentionText text={message.text} bots={bots} />
+                <MentionText
+                  text={message.text}
+                  bots={bots}
+                  highlight={message.kind === 'user' && focus?.seq === message.seq ? focus.query : undefined}
+                />
               </div>
             )}
           </div>
@@ -143,10 +153,11 @@ function MessageItem({
       )
     case 'bot': {
       const { seq } = message
+      const highlight = seq !== undefined && focus?.seq === seq ? focus.query : undefined
       return (
         <SelectableRow {...row(seq)} side="start">
           <div className="group relative rounded-2xl bg-bubble px-3.5 py-2.5 break-words shadow-ring">
-            <Markdown text={message.text} />
+            <Markdown text={message.text} highlight={highlight} />
             {seq !== undefined && (
               <MessageActions
                 {...actions(seq, message.text)}
