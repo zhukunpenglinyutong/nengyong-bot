@@ -574,11 +574,6 @@ describe('App on a scripted bridge', () => {
     expect(await screen.findByText('打不开数据目录')).toBeInTheDocument()
   })
 
-  it('shows the last reply of each bot in the sidebar, as plain text', async () => {
-    renderApp()
-    expect(await screen.findByText('明天 10 点 开会，见 CEO')).toBeInTheDocument()
-  })
-
   it('shows a progress row with what the bot is doing while it works', async () => {
     renderApp()
     await emit({ kind: 'busy', botId: 'chief', busy: true, runId: 'r1' })

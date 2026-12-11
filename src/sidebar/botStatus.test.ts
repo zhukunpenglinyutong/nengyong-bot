@@ -142,11 +142,8 @@ describe('statusLineOf', () => {
     expect(statusLineOf({ kind: 'deciding', count: 3 }, NOW)).toBe('等你决定 · 3 件')
   })
 
-  it('says how long a sleeping bot has been quiet', () => {
-    expect(statusLineOf({ kind: 'asleep', since: NOW - 4 * DAY, hasTalked: true }, NOW)).toBe('4 天没动静')
-  })
-
-  it('keeps the last reply while idle', () => {
+  it('has no line while idle or asleep', () => {
     expect(statusLineOf({ kind: 'idle' }, NOW)).toBeNull()
+    expect(statusLineOf({ kind: 'asleep', since: NOW - 4 * DAY, hasTalked: true }, NOW)).toBeNull()
   })
 })

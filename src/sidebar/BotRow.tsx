@@ -9,6 +9,7 @@ import { InlineRename } from './InlineRename'
 import { useBotEntry, useSidebar } from './SidebarContext'
 import { StatusAvatar } from './StatusAvatar'
 import { StatusLine } from './StatusLine'
+import { UnreadBadge } from './UnreadBadge'
 
 export const BOT_DRAG_TYPE = 'application/x-nengyongbot-bot'
 
@@ -28,14 +29,14 @@ export function BotRow({
   const { thread, openBotMenu } = useSidebar()
   const entry = useBotEntry(bot)
   const now = useNow(ELAPSED_REFRESH_MS)
-  const { preview, panel } = thread(bot.id)
+  const { panel } = thread(bot.id)
   const next = entry.status.kind === 'idle' ? nextRoutineOf(panel.routines) : undefined
   const avatar = (
     <span data-dimmed={dimmed || undefined} className="data-dimmed:opacity-50">
       <StatusAvatar bot={bot} size={36} dotSize={14} status={entry.status} />
     </span>
   )
-  const status = <StatusLine status={entry.status} preview={preview} unread={entry.unread} now={now} />
+  const status = <StatusLine status={entry.status} now={now} />
   if (entry.isEditing) {
     return (
       <div className="group flex w-full items-center gap-3 rounded-lg bg-hover px-2.5 py-2">
@@ -89,6 +90,7 @@ export function BotRow({
               {whenLabel(next.nextRunAt, now)}
             </span>
           )}
+          <UnreadBadge count={entry.unread} />
         </span>
         {status}
       </span>
