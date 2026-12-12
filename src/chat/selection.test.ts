@@ -1,8 +1,20 @@
 import { expect, it } from 'vitest'
 import type { Message } from './chatMessages'
-import { type SelectionEvent, selectableMessages, selectionOf } from './selection'
+import { type Selection, type SelectionEvent, selectableMessages, selectionOf } from './selection'
 
-const seqsAfter = (events: SelectionEvent[]) => events.reduce(selectionOf, null)?.seqs
+it('picks only selectable rows across gaps when dragging or pressing Shift', () => {
+  const rows = [{ seq: 1 }, { seq: 50 }, { seq: 100 }]
+  const first = selectionOf(null, { kind: 'start', seq: 1 }, rows)
+  const last = selectionOf(null, { kind: 'start', seq: 100 }, rows)
+  expect(selectionOf(first, { kind: 'drag', seq: 100 }, rows)?.seqs).toEqual(new Set([1, 50, 100]))
+  expect(selectionOf(last, { kind: 'press', seq: 1, isRange: true }, rows)?.seqs).toEqual(new Set([1, 50, 100]))
+})
+
+function seqsAfter(events: SelectionEvent[], visible = [1, 2, 3, 4, 5, 6, 7, 8]) {
+  const rows = visible.map((seq) => ({ seq }))
+  const selection = events.reduce<Selection | null>((previous, event) => selectionOf(previous, event, rows), null)
+  return selection ? [...selection.seqs].sort((a, b) => a - b) : undefined
+}
 
 it('starts with the long-pressed message and picks the rows dragged over while the press is held', () => {
   expect(seqsAfter([{ kind: 'start', seq: 3 }])).toEqual([3])
@@ -48,9 +60,18 @@ it('picks everything from the last row pressed without Shift to the one pressed 
 })
 
 it('picks all the messages it is given, or none once all of them are picked', () => {
-  const all: SelectionEvent = { kind: 'all', seqs: [1, 4, 9] }
-  expect(seqsAfter([{ kind: 'start', seq: 4 }, all])).toEqual([1, 4, 9])
-  expect(seqsAfter([{ kind: 'start', seq: 4 }, all, all])).toEqual([])
+  const all: SelectionEvent = { kind: 'all' }
+  expect(seqsAfter([{ kind: 'start', seq: 4 }, all], [1, 4, 9])).toEqual([1, 4, 9])
+  expect(seqsAfter([{ kind: 'start', seq: 4 }, all, all], [1, 4, 9])).toEqual([])
+})
+
+it('checks which messages are visible when toggling all after a deletion', () => {
+  const rows = [{ seq: 1 }, { seq: 3 }, { seq: 5 }]
+  const first = selectionOf(null, { kind: 'start', seq: 1 }, rows)
+  const selected = selectionOf(first, { kind: 'all' }, rows)
+  const kept = [{ seq: 1 }, { seq: 5 }]
+  expect(selectionOf(selected, { kind: 'all' }, kept)?.seqs).toEqual(new Set())
+  expect(selectionOf(selected, { kind: 'all' }, [...kept, { seq: 7 }])?.seqs).toEqual(new Set([1, 5, 7]))
 })
 
 it('ignores presses and drags outside selection mode, and leaves it on end', () => {

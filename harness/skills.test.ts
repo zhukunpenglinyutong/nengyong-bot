@@ -291,6 +291,13 @@ it('clears what an install cut short left behind', () => {
 })
 
 describe('the panel', () => {
+  it('skips usage queries when no skills are installed', () => {
+    const skills = setup()
+    const usage = vi.spyOn(store, 'skillUsage')
+    expect(skills.views('chief')).toEqual([])
+    expect(usage).not.toHaveBeenCalled()
+  })
+
   it('lists a bot its own skills, and the main bot every bot', async () => {
     const skills = setup()
     await install(skills, 'balance', 'pdf')
@@ -308,6 +315,31 @@ describe('the panel', () => {
     store.append('t1', { kind: 'tool', name: 'use_skill', input: { skill: 'pdf' }, output: { used: 'balance/pdf' } })
     store.append('t2', { kind: 'tool', name: 'use_skill', input: {}, output: { used: 'balance/pdf' } })
     expect(skills.views('balance')).toMatchObject([{ name: 'pdf', uses: 2, lastUsedAt: expect.any(Number) }])
+  })
+
+  it('counts uses by owner without loading the instructions from previous runs into the panel', async () => {
+    const skills = setup()
+    await install(skills, 'chief', 'pdf')
+    await install(skills, 'balance', 'pdf')
+    const fullEntries = vi.spyOn(store, 'toolEntries')
+    const use = (id: string, used: string) =>
+      store.append(id, { kind: 'tool', name: 'use_skill', output: { used, instructions: 'x'.repeat(40_000) } })
+    use('chief', 'chief/pdf')
+    const last = use('balance', 'balance/pdf')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(last.at - 1)
+    try {
+      use('chief', 'balance/pdf')
+    } finally {
+      clock.mockRestore()
+    }
+    store.append('chief', { kind: 'tool', name: 'use_skill', output: { used: 123 } })
+    store.append('chief', { kind: 'tool', name: 'read_file', output: { used: 'chief/pdf' } })
+    expect(skills.views('balance')).toMatchObject([{ uses: 2, lastUsedAt: last.at }])
+    expect(skills.views('chief')).toMatchObject([
+      { botId: 'chief', uses: 1 },
+      { botId: 'balance', uses: 2, lastUsedAt: last.at },
+    ])
+    expect(fullEntries).not.toHaveBeenCalled()
   })
 })
 

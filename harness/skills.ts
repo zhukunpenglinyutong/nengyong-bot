@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { z } from 'zod'
 import { MAIN_BOT_ID } from '../shared/bot'
 import type { HarnessEvent } from '../shared/bridge'
 import { newId } from '../shared/newId'
@@ -26,9 +25,6 @@ const MAX_INSTRUCTIONS_CHARS = 40_000
 const MAX_LISTED_FILES = 300
 const MAX_TEXT_BYTES = 400_000 // a bigger file is not shown in the files dialog
 const STAGING_PREFIX = '.installing-'
-
-/** What use_skill records: the skill it opened, as <bot id>/<name>; what the panel counts as one use. */
-const Used = z.object({ used: z.string() })
 
 interface Offer {
   view: SkillOffer
@@ -152,29 +148,14 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
   /** What `botId`'s panel lists: its own skills, or every bot's for the main bot, who can use them all. */
   function views(botId: string): SkillView[] {
     const owners = ownersFor(botId)
-    const usedAt = useTimes([...new Set([...owners, MAIN_BOT_ID])])
+    if (!owners.some((owner) => skillsOf(owner).length)) return []
+    const usage = store.skillUsage([...owners, MAIN_BOT_ID])
     return owners.flatMap((owner) =>
       skillsOf(owner).map((skill) => {
-        const times = usedAt.get(`${owner}/${skill.name}`) ?? []
-        return { ...skill, botId: owner, uses: times.length, lastUsedAt: times.at(-1) ?? null }
+        const stats = usage.get(`${owner}/${skill.name}`) ?? { uses: 0, lastUsedAt: null }
+        return { ...skill, botId: owner, ...stats }
       }),
     )
-  }
-
-  /** When each skill was opened by use_skill, by <bot id>/<name>, oldest first. */
-  function useTimes(botIds: string[]): Map<string, number[]> {
-    const times = new Map<string, number[]>()
-    for (const botId of botIds)
-      for (const entry of store.toolEntries(botId, 'use_skill')) {
-        const used = entry.kind === 'tool' ? Used.safeParse(entry.output).data?.used : undefined
-        if (used) times.set(used, [...(times.get(used) ?? []), entry.at])
-      }
-    for (const [key, list] of times)
-      times.set(
-        key,
-        [...list].sort((a, b) => a - b),
-      )
-    return times
   }
 
   function publish(botId: string) {

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MAIN_BOT, type Bot } from '../../shared/bot'
@@ -18,6 +18,7 @@ function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: numb
   const drafts = createDrafts()
   const streamedReplies = createStreamedReplies()
   const onSend = vi.fn(() => true)
+  const onDelete = vi.fn()
   const navigation = {
     openBot: vi.fn(),
     openMessage: vi.fn(),
@@ -42,7 +43,7 @@ function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: numb
         onOpenFile={() => {}}
         onSend={onSend}
         onStopReply={() => {}}
-        onDelete={() => {}}
+        onDelete={onDelete}
         thumbUrl={() => ''}
         viewing={undefined}
         drafts={drafts}
@@ -59,10 +60,35 @@ function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: numb
     user: userEvent.setup(),
     drafts,
     onSend,
+    onDelete,
     update: (entries: Entry[], queued: string[] = [], bot = MAIN_BOT, nextFocus = focus) =>
       rerender(view({ ...initial, entries, queued }, bot, nextFocus)),
   }
 }
+
+it('deletes only visible picks in chat order after a selected message disappears and a new one arrives', async () => {
+  const entries: Entry[] = [
+    { kind: 'user', seq: 1, at: 1, text: '开头' },
+    { kind: 'bot', seq: 3, at: 3, text: '中间' },
+    { kind: 'user', seq: 5, at: 5, text: '最后' },
+  ]
+  const { user, update, onDelete } = renderChat(entries)
+  const messages = within(screen.getByTestId('messages'))
+  await user.click(messages.getAllByRole('button', { name: '更多' })[2])
+  await user.click(screen.getByRole('menuitem', { name: '多选' }))
+  await user.click(messages.getAllByRole('checkbox')[0])
+  update([...entries.slice(1), { kind: 'bot', seq: 7, at: 7, text: '新回复' }])
+  const bar = screen.getByRole('toolbar', { name: '多选操作' })
+  expect(bar).toHaveTextContent('已选 1 条')
+  const rows = messages.getAllByRole('checkbox')
+  expect(rows[1]).toBeChecked()
+  expect(rows[2]).not.toBeChecked()
+  await user.click(rows[0])
+  await user.click(within(bar).getByRole('button', { name: '删除' }))
+  const dialog = screen.getByRole('dialog', { name: '删除 2 条消息？' })
+  await user.click(within(dialog).getByRole('button', { name: '删除' }))
+  expect(onDelete).toHaveBeenCalledWith([3, 5])
+})
 
 it('recalls user and queued text while skipping replies and attachment-only messages', async () => {
   const { user } = renderChat(

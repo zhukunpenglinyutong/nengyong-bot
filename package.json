@@ -25,6 +25,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "bench": "vitest bench --run --reporter=verbose --no-file-parallelism",
     "check": "biome check && tsc -b && vitest run",
     "app": "node scripts/dev.mjs",
     "app:prod": "vite build && vite build -c vite.electron.config.ts && electron .",

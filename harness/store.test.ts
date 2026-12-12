@@ -294,6 +294,18 @@ it('skips a stored task that does not parse', () => {
   expect(store.tasksOf('chief', 10)).toEqual([])
 })
 
+it('moves tasks between the active and ended lists without changing ties or mixing up their owners', () => {
+  const store = createStore(file)
+  store.saveTask(task({ id: 'old', botId: 'helper', status: 'waiting' }))
+  for (const id of ['second', 'first']) store.saveTask(task({ id, status: 'done', createdAt: 2 }))
+  expect(store.tasksRequestedBy('chief', 2).map((item) => item.id)).toEqual(['old', 'second'])
+  store.saveTask(task({ id: 'old', botId: 'helper', status: 'done' }))
+  expect(store.unfinishedTasks()).toEqual([])
+  expect(store.tasksOf('chief', 2).map((item) => item.id)).toEqual(['second', 'first'])
+  expect(store.tasksRequestedBy('chief', 2).map((item) => item.id)).toEqual(['second', 'first'])
+  store.close()
+})
+
 it('numbers the entries of a task on their own and reads them back by its id', () => {
   const store = createStore(file)
   store.append('chief', { kind: 'user', text: 'a' })
@@ -383,6 +395,29 @@ const askUser = {
   input: {},
   output: { question: '补吗？', answers: ['补', '不补'] },
 } as const
+
+it('indexes existing decisions and skill uses on upgrade while skipping unreadable records', () => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  db.exec(`create table entries (bot_id text not null, seq integer not null, data text not null, primary key (bot_id, seq)) strict;
+    create table kv (key text primary key, value text not null) strict;
+    pragma user_version = 1;`)
+  const insert = db.prepare("insert into entries values ('chief', ?, ?)")
+  insert.run(1, 'not json')
+  insert.run(2, JSON.stringify({ ...askUser, seq: 2, at: 20 }))
+  insert.run(4, JSON.stringify({ kind: 'tool', name: 'use_skill', seq: 4, at: 40, output: { used: 'chief/report' } }))
+  insert.run(
+    5,
+    JSON.stringify({ kind: 'tool', name: 'use_skill', seq: 5, at: 'bad', output: { used: 'chief/report' } }),
+  )
+  insert.run(6, '{"kind":"tool","name":"use_skill","seq":6,"at":9223372036854775807,"output":{"used":"chief/old"}}')
+  insert.run(7, '{"kind":"tool","name":"use_skill","seq":7,"at":1e999,"output":{"used":"chief/report"}}')
+  db.close()
+  const store = createStore(file)
+  expect(store.decisionCount('chief')).toBe(1)
+  expect(store.skillUsage(['chief'])).toEqual(new Map([['chief/report', { uses: 1, lastUsedAt: 40 }]]))
+  store.close()
+})
 
 it('counts a question until the user replies to it or writes without replying to something else, or ignores it', () => {
   const store = createStore(file)

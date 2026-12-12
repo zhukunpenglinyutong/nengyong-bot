@@ -74,6 +74,29 @@ const MIGRATIONS = [
      and not exists (select 1 from tasks where tasks.id = entries.transcript_id)
      and not exists (select 1 from deleted where deleted.transcript_id = entries.transcript_id and deleted.seq = entries.seq);`,
   'alter table tasks add column pending_result text;',
+  `alter table tasks add column requested_by any as (case when json_valid(data) then json_extract(data, '$.requestedBy') end);
+   alter table tasks add column unfinished integer as (case when json_valid(data) then json_extract(data, '$.status') in ('waiting', 'running') end);
+   alter table tasks add column created_at any as (case when json_valid(data) then json_extract(data, '$.createdAt') end);
+   drop index if exists tasks_by_bot;
+   create index tasks_by_bot on tasks(bot_id, unfinished desc, created_at desc);
+   create index tasks_by_requester on tasks(requested_by, unfinished desc, created_at desc);
+   create index active_tasks on tasks(unfinished) where unfinished = 1;
+
+   alter table entries add column decision_input integer as (case when json_valid(data) then
+     json_extract(data, '$.kind') in ('duty-answer', 'skill-answer', 'ask-ignored')
+     or (json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote.seq') is not null)
+     or (json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') in ('install_skill', 'propose_duty', 'ask_user'))
+   end);
+   create index decision_inputs on entries(transcript_id, seq) where decision_input = 1;
+
+   alter table entries add column used_skill text as (case when json_valid(data) then case
+     when json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') = 'use_skill'
+       and json_type(data, '$.output.used') = 'text'
+       and json_type(data, '$.at') in ('integer', 'real') and json_extract(data, '$.at') between -9007199254740991 and 9007199254740991
+       and json_type(data, '$.seq') in ('integer', 'real')
+       and json_extract(data, '$.seq') between 1 and 9007199254740991
+     then json_extract(data, '$.output.used') end end);
+   create index skill_uses on entries(used_skill, transcript_id, json_extract(data, '$.at')) where used_skill is not null;`,
 ]
 
 export function migrate(db: DatabaseSync) {

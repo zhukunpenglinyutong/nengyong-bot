@@ -94,7 +94,9 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
   switch (event.kind) {
     case 'entry': {
       const thread = threadOf(state, event.botId)
-      const entries = merge(thread.entries, [event.entry])
+      const last = thread.entries.at(-1)
+      const entries =
+        !last || last.seq < event.entry.seq ? thread.entries.concat(event.entry) : merge(thread.entries, [event.entry])
       const lastAt = event.entry.at
       if (event.entry.kind === 'user' && event.entry.quote) {
         const { seq } = event.entry.quote

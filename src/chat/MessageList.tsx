@@ -81,7 +81,7 @@ function MessageItem({
   const row = (seq: number | undefined) => ({
     seq,
     isSelecting: selection !== null,
-    isSelected: seq !== undefined && selection !== null && selection.seqs.includes(seq),
+    isSelected: seq !== undefined && selection !== null && selection.seqs.has(seq),
     focusNonce: seq !== undefined && focus?.seq === seq ? focus.nonce : undefined,
     onFocusScroll: onRead,
     enter,

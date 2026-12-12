@@ -22,8 +22,7 @@ const EMPTY: HarnessState = { userFacts: [], bots: {}, roster: [], pending: [], 
 const NOT_DELETED =
   'not exists (select 1 from deleted where deleted.transcript_id = entries.transcript_id and deleted.seq = entries.seq)'
 
-const UNFINISHED_FIRST =
-  "case when json_valid(data) then json_extract(data, '$.status') in ('waiting', 'running') end desc, case when json_valid(data) then json_extract(data, '$.createdAt') end desc"
+const UNFINISHED_FIRST = 'unfinished desc, created_at desc'
 
 const newBrain = (id: string, name: string): BotBrain => ({
   id,
@@ -71,11 +70,7 @@ export function createStore(file: string) {
     `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'bot' end order by seq desc limit 1`,
   )
   const readDecisionEntries = db.prepare(
-    `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then
-       json_extract(data, '$.kind') in ('duty-answer', 'skill-answer', 'ask-ignored')
-       or (json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote.seq') is not null)
-       or (json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') in ('install_skill', 'propose_duty', 'ask_user'))
-     end order by seq`,
+    `select data from entries where transcript_id = ? and decision_input = 1 and ${NOT_DELETED} order by seq`,
   )
   const readLastPlainUserEntry = db.prepare(
     `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote') is null end order by seq desc limit 1`,
@@ -85,6 +80,12 @@ export function createStore(file: string) {
   )
   const readToolEntries = db.prepare(
     "select data from entries where (transcript_id = ? or transcript_id in (select id from tasks where bot_id = ?)) and case when json_valid(data) then json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') = ? end order by json_extract(data, '$.at'), seq",
+  )
+  const readSkillUsage = db.prepare(
+    `select used_skill as skill, count(*) as uses, max(json_extract(entries.data, '$.at')) as lastUsedAt
+     from entries left join tasks on tasks.id = entries.transcript_id
+     where used_skill is not null and coalesce(tasks.bot_id, entries.transcript_id) in (select value from json_each(?))
+     group by used_skill`,
   )
   const readLibraryWrites = db.prepare(
     `select ${CHANGED_FILE} as file, json_extract(data, '$.at') as at from entries where ${OF_BOT} and case when json_valid(data) then ${LIBRARY_CHANGE} end order by at, seq`,
@@ -113,16 +114,14 @@ export function createStore(file: string) {
   )
   const delivered = db.prepare('update tasks set pending_result = null where id = ?')
   const discardResults = db.prepare(
-    "update tasks set pending_result = null where pending_result is not null and case when json_valid(data) then json_extract(data, '$.requestedBy') = ? end",
+    'update tasks set pending_result = null where requested_by = ? and pending_result is not null',
   )
   const readTask = db.prepare('select data from tasks where id = ?')
   const readTasksOf = db.prepare(`select data from tasks where bot_id = ? order by ${UNFINISHED_FIRST} limit ?`)
   const readTasksRequestedBy = db.prepare(
-    `select data from tasks where case when json_valid(data) then json_extract(data, '$.requestedBy') = ? end order by ${UNFINISHED_FIRST} limit ?`,
+    `select data from tasks where requested_by = ? order by ${UNFINISHED_FIRST} limit ?`,
   )
-  const readUnfinishedTasks = db.prepare(
-    "select data from tasks where case when json_valid(data) then json_extract(data, '$.status') in ('waiting', 'running') end",
-  )
+  const readUnfinishedTasks = db.prepare('select data from tasks where unfinished = 1 order by rowid')
   const insertUsage = db.prepare(
     'insert into usage (at, run_id, transcript_id, bot_id, model, input, cached, output) values (?, ?, ?, ?, ?, ?, ?, ?)',
   )
@@ -247,6 +246,10 @@ export function createStore(file: string) {
       return { reply: entry?.kind === 'bot' ? entry.text : '', lastAt: typeof at === 'number' ? at : null }
     },
     toolEntries: (botId: string, name: string) => parseRows(Entry, readToolEntries.all(botId, botId, name)),
+    skillUsage(botIds: string[]) {
+      const rows = SkillUsage.array().parse(readSkillUsage.all(JSON.stringify(botIds)))
+      return new Map(rows.map(({ skill, ...usage }) => [skill, usage]))
+    },
     /** Each file a bot's tasks wrote or edited, or the user saved in its library, and when: oldest first. */
     libraryWrites: (botId: string) =>
       readLibraryWrites.all(botId, botId).flatMap((row) => {
@@ -372,6 +375,8 @@ export function createStore(file: string) {
 }
 
 export type Store = ReturnType<typeof createStore>
+
+const SkillUsage = z.object({ skill: z.string(), uses: z.number(), lastUsedAt: z.number() })
 
 // the library's records: a bot's write_file and edit_file calls, in its chat or its tasks, and the user's saves
 const OF_BOT = '(transcript_id = ? or transcript_id in (select id from tasks where bot_id = ?))'

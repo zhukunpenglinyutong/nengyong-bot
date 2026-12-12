@@ -134,6 +134,25 @@ it('merges loaded history with entries that arrived while it was loading', () =>
   expect(state.chief.panel).toEqual(panel)
 })
 
+it('appends across gaps without changing the loaded history and keeps late or repeated entries in order', () => {
+  const first = run([{ kind: 'entry', botId: 'chief', entry: reply(5, 'c') }])
+  const loaded = run(
+    [{ kind: 'loaded', botId: 'chief', entries: [user(1, 'a'), reply(5, 'c')], panel: first.chief.panel }],
+    first,
+  )
+  const appended = run([{ kind: 'entry', botId: 'chief', entry: user(9, 'd') }], loaded)
+  const caughtUp = run(
+    [
+      { kind: 'entry', botId: 'chief', entry: user(9, 'd') },
+      { kind: 'entry', botId: 'chief', entry: reply(3, 'b') },
+    ],
+    appended,
+  )
+  expect(loaded.chief.entries.map((entry) => entry.seq)).toEqual([1, 5])
+  expect(appended.chief.entries.map((entry) => entry.seq)).toEqual([1, 5, 9])
+  expect(caughtUp.chief.entries.map((entry) => entry.seq)).toEqual([1, 3, 5, 9])
+})
+
 it('keeps panel changes that arrived while the history was loading over the loaded panel', () => {
   const done = taskOf('日报')
   const panel = {
