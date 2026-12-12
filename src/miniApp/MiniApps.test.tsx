@@ -1,5 +1,6 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { createDemoBridge } from '../demo/demoBridge'
 import { renderDemoApp } from '../demo/renderDemoApp'
 
 // the app keeps the open bot and the panel in localStorage; each test starts from the defaults
@@ -67,4 +68,68 @@ it('tells the bot which mini app was open when the user wrote', async () => {
       miniApp: { id: 'revenue', isSentByApp: false },
     }),
   )
+})
+
+async function openReport(isRoutine?: boolean) {
+  const bridge = createDemoBridge()
+  const at = Date.now()
+  const user = renderDemoApp({
+    ...bridge,
+    history: async (botId) =>
+      botId === 'content'
+        ? [
+            {
+              seq: 1,
+              at,
+              kind: 'task-result',
+              status: 'done',
+              title: '周报',
+              isRoutine,
+              model: 'task-model',
+              taskId: 't1',
+              text: 'raw',
+            },
+            {
+              seq: 2,
+              at,
+              kind: 'bot',
+              text: '收入增长。\n\n| 项目 | 金额 |\n| --- | --- |\n| A | 1 |\n| B | 2 |\n| C | 3 |\n| D | 4 |\n| E | 5 |\n\n[收入汇总](app:revenue)',
+            },
+          ]
+        : bridge.history(botId),
+  }).user
+  await user.click(screen.getByRole('button', { name: /内容运营/ }))
+  await screen.findByText('收入增长。')
+  return user
+}
+
+it('reveals the task model when the result is expanded', async () => {
+  const user = await openReport(true)
+  const status = screen.getByRole('button', { name: '周报 · 已完成', expanded: false })
+  expect(screen.queryByText(/task-model/)).toBeNull()
+  await user.click(status)
+  await waitFor(() => expect(screen.getByText('任务模型 · task-model')).toBeVisible())
+})
+
+it('keeps a routine report compact and reveals the complete table on demand', async () => {
+  const user = await openReport(true)
+  expect(screen.queryByRole('table')).toBeNull()
+  const toggle = screen.getByRole('button', { name: /表格.*5 行/, expanded: false })
+  await user.click(toggle)
+  await waitFor(() => expect(screen.getByRole('cell', { name: 'E' })).toBeVisible())
+  await user.click(toggle)
+  expect(screen.queryByRole('table')).toBeNull()
+})
+
+it('lets a report from before the task source was recorded open its mini app without a second preview', async () => {
+  const user = await openReport()
+  expect(screen.queryByRole('button', { name: '打开小程序 收入汇总' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: '收入汇总' }))
+  expect(await screen.findByRole('region', { name: '收入汇总' })).toBeVisible()
+})
+
+it('keeps a directly requested task’s full table and app preview visible', async () => {
+  await openReport(false)
+  await waitFor(() => expect(screen.getByRole('table')).toBeVisible())
+  expect(screen.getByRole('button', { name: '打开小程序 收入汇总' })).toBeVisible()
 })

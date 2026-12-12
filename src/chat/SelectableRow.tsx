@@ -92,7 +92,7 @@ export function SelectableRow({
         <div
           {...longPress.handlers}
           data-pressing={longPress.isPressing || undefined}
-          className="max-w-[min(600px,62%)] transition-transform duration-300 data-pressing:scale-96 data-pressing:duration-500"
+          className="min-w-0 max-w-[calc(100%-76px)] transition-transform group-data-[side=end]/row:max-w-[min(600px,62%)] duration-300 data-pressing:scale-96 data-pressing:duration-500"
         >
           {children}
         </div>

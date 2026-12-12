@@ -1,0 +1,145 @@
+.reply-markdown {
+  @apply flex min-w-0 flex-col items-start gap-2.5 wrap-anywhere;
+
+  & > :is(.reply-prose, .reply-app) {
+    @apply max-w-full;
+  }
+
+  & :is(b, strong, h1, h2, h3, h4, h5, h6) {
+    @apply font-semibold;
+  }
+
+  & :is(h1, h2, h3, h4, h5, h6, p[data-label]) {
+    @apply leading-snug;
+  }
+
+  & h1 {
+    @apply text-xl;
+  }
+
+  & :is(h2, p[data-label]) {
+    @apply text-lg;
+  }
+
+  & :is(.reply-prose, blockquote) > * + * {
+    @apply mt-2.5;
+  }
+
+  & :is(.reply-prose, blockquote) > * + h1 {
+    @apply mt-6;
+  }
+
+  & :is(.reply-prose, blockquote) > * + :is(h2, p[data-label]) {
+    @apply mt-5;
+  }
+
+  & :is(.reply-prose, blockquote) > * + :is(h3, h4, h5, h6) {
+    @apply mt-4;
+  }
+
+  & :is(.reply-prose, blockquote) > :is(h2, p[data-label]) + :where(p:not([data-label]), ul, ol, pre, blockquote) {
+    @apply mt-2;
+  }
+
+  & :is(.reply-prose, blockquote) > :is(h3, h4, h5, h6) + :where(p:not([data-label]), ul, ol, pre, blockquote) {
+    @apply mt-1.5;
+  }
+
+  & ol {
+    @apply list-decimal ps-6;
+  }
+
+  & ul {
+    @apply list-disc ps-5;
+  }
+
+  & li + li {
+    @apply mt-1.5;
+  }
+
+  & li::marker {
+    @apply text-soft tabular-nums;
+  }
+
+  & li > :is(p, pre, blockquote, .reply-table):not(:first-child) {
+    @apply mt-1;
+  }
+
+  & li > :is(ul, ol) {
+    @apply mt-1;
+  }
+
+  & li ul {
+    list-style-type: circle;
+  }
+
+  & li ol {
+    list-style-type: lower-alpha;
+  }
+
+  & blockquote {
+    @apply border-s-2 border-muted/50 ps-3 text-soft;
+  }
+
+  & hr {
+    @apply border-ink/10;
+  }
+
+  & code {
+    @apply rounded-sm bg-ink/5 px-1.5 py-px font-mono text-sm;
+  }
+
+  & pre {
+    @apply overflow-x-auto rounded-md bg-ink/5 p-3;
+  }
+
+  & pre code {
+    @apply bg-transparent p-0;
+  }
+
+  & .reply-app button {
+    @apply max-w-full gap-2 rounded-lg px-3 py-2 text-left text-md text-accent;
+  }
+
+  & :is(td, th) {
+    @apply max-w-[24rem] px-3 py-2 align-top;
+    word-break: keep-all;
+  }
+
+  & th {
+    @apply text-sm font-medium text-soft;
+  }
+
+  & td {
+    @apply border-t border-line;
+  }
+
+  & :is(td, th):first-child {
+    @apply sticky left-0 max-w-36 bg-surface;
+  }
+
+  & tbody tr:last-child:has(> td:first-child > strong:only-child) td {
+    @apply bg-side font-semibold;
+  }
+}
+
+[data-side="start"] .reply-prose {
+  @apply w-fit max-w-[min(560px,100%)] rounded-2xl bg-bubble px-3.5 py-2.5 shadow-ring;
+}
+
+[data-side="start"] .reply-markdown:has(> .reply-table) > :is(.reply-prose, .reply-table) {
+  @apply w-full;
+}
+
+[data-side="start"] .reply-table table {
+  @apply w-max;
+}
+
+[data-look] .reply-table table {
+  @apply w-full;
+}
+
+[data-look] .reply-table :is(td, th) {
+  @apply static px-1 text-xs;
+  word-break: normal;
+}

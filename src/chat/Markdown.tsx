@@ -14,19 +14,39 @@ import { Icon } from '../ui/Icon'
 import { HighlightText } from './HighlightText'
 import { ImagePreview } from './ImagePreview'
 import { useMentions } from './MentionContext'
+import { remarkNumberedList } from './remarkNumberedList'
+import { MarkdownTable, ReportTable } from './MarkdownTable'
+import { rehypeReply } from './rehypeReply'
 import { remarkHighlight } from './remarkHighlight'
 import { strings } from '../../shared/strings'
 
 /** Bot replies are Markdown. No raw HTML is rendered, so model output cannot inject markup. */
-// memo: every streamed token re-renders the whole thread; without it each token parses every reply again
-export const Markdown = memo(function Markdown({ text, highlight }: { text: string; highlight?: string }) {
+export const Markdown = memo(function Markdown({
+  text,
+  highlight,
+  onExpandTable,
+}: {
+  text: string
+  highlight?: string
+  onExpandTable?: () => void
+}) {
   const tokens = useMemo(() => (highlight ? highlightTokensFor(text, highlight) : []), [text, highlight])
   const plugins = useMemo(
     () => (tokens.length > 0 ? [...REMARK_PLUGINS, remarkHighlight(tokens)] : REMARK_PLUGINS),
     [tokens],
   )
   const components = useMemo((): Components => {
-    if (tokens.length === 0) return COMPONENTS
+    if (tokens.length === 0) {
+      if (!onExpandTable) return COMPONENTS
+      return {
+        ...COMPONENTS,
+        table: ({ children, node }) => (
+          <ReportTable node={node} onExpand={onExpandTable}>
+            {children}
+          </ReportTable>
+        ),
+      }
+    }
     return {
       ...COMPONENTS,
       code: ({ children, ...props }: ComponentProps<'code'>) => (
@@ -35,17 +55,23 @@ export const Markdown = memo(function Markdown({ text, highlight }: { text: stri
         </code>
       ),
     }
-  }, [tokens])
+  }, [tokens, onExpandTable])
   return (
-    <div className="[&_b,&_strong,&_h1,&_h2,&_h3]:font-semibold [&_code]:rounded-sm [&_code]:bg-hover [&_code]:px-1.5 [&_code]:py-px [&_code]:font-mono [&_code]:text-sm [&_code]:text-soft [&_li]:my-0.5 [&_li]:marker:text-muted [&_li>ul,&_li>ol]:mt-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-hover [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:block [&_table]:overflow-x-auto [&_td,&_th]:border [&_td,&_th]:border-line [&_td,&_th]:px-2 [&_td,&_th]:py-1 [&_ul]:list-disc [&_ul]:pl-5 [&>*+*]:mt-2.5">
-      <ReactMarkdown remarkPlugins={plugins} urlTransform={urlTransform} components={components}>
+    <div className="reply-markdown">
+      <ReactMarkdown
+        remarkPlugins={plugins}
+        rehypePlugins={REHYPE_PLUGINS}
+        urlTransform={urlTransform}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>
   )
 })
 
-const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly]
+const REHYPE_PLUGINS = [rehypeReply]
+const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly, remarkNumberedList]
 
 // bots are told to write mentions as [name](bot:ID), [name](flow:ID), [name](skill:name) and [name](app:ID), and link local
 // files as file:// URLs on their own; everything else goes through the safe default (no javascript: etc.)
@@ -54,6 +80,7 @@ const urlTransform = (url: string) =>
   MENTION_SCHEMES.some((scheme) => url.startsWith(scheme)) ? url : defaultUrlTransform(url)
 
 const COMPONENTS: Components = {
+  table: MarkdownTable,
   img: Image,
   a: Link,
 }
@@ -168,6 +195,9 @@ function MiniAppMention({ app, onOpen }: { app: MiniApp; onOpen: (from: Element)
     >
       <MiniAppTile app={app} size={16} />
       {app.name}
+      <span className="hidden shrink-0 [.reply-app_&]:inline-flex">
+        <Icon name="chevron" size={15} />
+      </span>
     </button>
   )
 }

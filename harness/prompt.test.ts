@@ -265,3 +265,12 @@ it('tells the chat how to report on its OKR only while OKR mode is on', () => {
   expect(chatSystem(state, null, bot, [], [], MODELS, true)).toContain('report_progress')
   expect(chatSystem(state, null, bot, [], [], MODELS, false)).not.toContain('report_progress')
 })
+
+it('asks for a summary with a link to existing report details unless the user requested the full data', () => {
+  const chat = chatSystem(state, null, bot, [], [], MODELS, false)
+  expect(chat).toContain('先说结论')
+  expect(chat).toContain('用户要求完整明细')
+  expect(chat).toContain('单独一段')
+  expect(chat).toContain('##')
+  expect(taskSystem(state, bot, [], [], [], undefined, undefined, false)).toContain('明细')
+})

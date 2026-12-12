@@ -41,7 +41,7 @@ export function ShareCard({ bot, messages, look, bubbleColor, ref }: Props) {
       ref={ref}
       data-look={look}
       style={{ background: backdropOf(look, bot.color) }}
-      className="group/card relative w-[420px] overflow-hidden bg-side px-5 pt-6 pb-4.5 font-sans text-base leading-[1.6] text-ink antialiased scheme-light data-[look=dark]:scheme-dark"
+      className="group/card relative w-[420px] overflow-hidden has-[th:nth-child(6)]:w-[520px] bg-side px-5 pt-6 pb-4.5 font-sans text-base leading-[1.6] text-ink antialiased scheme-light data-[look=dark]:scheme-dark"
     >
       <div
         style={{ color: bot.color }}
@@ -117,7 +117,7 @@ function CardMessage({ message, isTurn, bubbleColor }: CardMessageProps) {
     return (
       <div
         data-turn={isTurn || undefined}
-        className="max-w-[92%] self-start rounded-2xl rounded-tl-sm bg-bubble px-3 py-2 text-md break-words data-turn:mt-2"
+        className="max-w-[92%] self-start has-[table]:max-w-full rounded-2xl rounded-tl-sm bg-bubble px-3 py-2 text-md break-words data-turn:mt-2"
       >
         <Markdown text={message.text} />
       </div>

@@ -22,7 +22,8 @@ export type Message =
   | { kind: 'user'; text: string; seq: number; at: number; quote?: Quote; attachments?: string[]; sentBy?: string } // attachments: library paths; sentBy: the mini app that sent it for the user
   | { kind: 'streaming' } // the reply being streamed: its bubble reads the text from StreamedReplies itself
   | { kind: 'queued'; text: string } // sent while the bot is busy; its next turn reads it
-  | { kind: 'note'; text: string } // grey line across the chat: the time, a task's start and end, a routine's start, an error, the queued line
+  | { kind: 'note'; text: string }
+  | { kind: 'task-result'; text: string; time: string; model?: string; isRoutine?: boolean }
   | { kind: 'from-bot'; from: string; text: string } // a request delegated by another bot
   // a task this chat started, a card under the turn that started it; text: its note, while the task is unknown
   | { kind: 'task'; botId: string; taskId: string; text: string }
@@ -81,24 +82,20 @@ function transcriptMessages(entries: Entry[], bot: Bot, bots: Bot[], now: number
       (e.kind === 'tool' && !ask && !started)
     )
       return []
-    const divider: Message[] = e.at - last > GAP_MS ? [{ kind: 'note', text: timeLabel(e.at, now) }] : []
+    const divider: Message[] =
+      e.kind !== 'task-result' && e.at - last > GAP_MS ? [{ kind: 'note', text: timeLabel(e.at, now) }] : []
     last = e.at
     switch (e.kind) {
       case 'from-bot':
         return [...divider, { kind: 'from-bot', from: bots.find((b) => b.id === e.from)?.name ?? e.from, text: e.text }]
       case 'routine':
         return [...divider, { kind: 'note', text: strings().chat.messages.routineStarted(e.name) }]
-      case 'task-result':
-        return [
-          ...divider,
-          {
-            kind: 'note',
-            text:
-              e.status === 'done'
-                ? strings().chat.messages.taskDone(e.title, ranOn(e))
-                : strings().chat.messages.taskFailed(e.title, ranOn(e)),
-          },
-        ]
+      case 'task-result': {
+        const words = strings().chat.messages
+        const label = e.status === 'done' ? words.taskDone(e.title) : words.taskFailed(e.title)
+        const text = e.fallbackFrom ? label + words.ranOnFallback(e.fallbackFrom) : label
+        return [{ kind: 'task-result', text, time: timeLabel(e.at, now), model: e.model, isRoutine: e.isRoutine }]
+      }
       case 'user':
         return [
           ...divider,
@@ -200,10 +197,4 @@ function startedText({ title, botId }: z.infer<typeof StartTaskInput>, bot: Bot,
   if (!botId || botId === bot.id) return strings().chat.messages.taskStarted(title)
   const name = bots.find((each) => each.id === botId)?.name ?? botId
   return strings().chat.messages.taskStartedFor(title, name)
-}
-
-/** What a task's note adds about the model it ran on; nothing on results from before that was recorded. */
-function ranOn({ model, fallbackFrom }: { model?: string; fallbackFrom?: string }): string {
-  if (fallbackFrom) return strings().chat.messages.ranOnFallback(fallbackFrom)
-  return model ? ` · ${model}` : ''
 }

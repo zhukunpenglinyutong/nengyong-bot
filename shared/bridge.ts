@@ -166,6 +166,7 @@ export const Entry = z.discriminatedUnion('kind', [
   z.object({
     ...stamp,
     kind: z.literal('task-result'),
+    isRoutine: z.boolean().optional(),
     taskId: z.string(),
     title: z.string(),
     status: z.enum(['done', 'failed']),

@@ -78,6 +78,7 @@ export function selectableMessages(messages: Message[]): SelectableMessage[] {
       case 'streaming':
       case 'queued':
       case 'note':
+      case 'task-result':
       case 'from-bot':
       case 'ask':
       case 'task':

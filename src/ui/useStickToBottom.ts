@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef } from 'react'
+import { type RefObject, useCallback, useEffect, useRef } from 'react'
 
 const NEAR_BOTTOM_PX = 40
 
@@ -59,11 +59,13 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
   // biome-ignore lint/correctness/useExhaustiveDependencies: key is the trigger: a new chat starts at the bottom
   useEffect(start, [key])
 
+  const release = useCallback(() => {
+    isStuck.current = false
+  }, [])
+
   return {
     stick,
-    release: () => {
-      isStuck.current = false
-    },
+    release,
     startNextAt: (top) => {
       nextStartTop.current = top
     },

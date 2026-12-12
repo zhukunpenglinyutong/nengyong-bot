@@ -54,9 +54,8 @@ it('shows a task result as a one-line note, before the reply that reports it', (
     { ...stamp(3, now), kind: 'bot' as const, text: '日报写好了' },
   ]
   expect(chatMessages({ entries, isStreaming: false, queued: [] }, MAIN_BOT, [MAIN_BOT], now)).toEqual([
-    { kind: 'note', text: '今天 12:00' },
-    { kind: 'note', text: '任务「日报」完成' },
-    { kind: 'note', text: '任务「周报」失败' },
+    { kind: 'task-result', text: '日报 · 已完成', time: '今天 12:00' },
+    { kind: 'task-result', text: '周报 · 失败', time: '今天 12:00' },
     { kind: 'bot', text: '日报写好了', seq: 3, at: now },
   ])
 })
@@ -83,15 +82,20 @@ it('shows each task the bot started as a card where it started it, of the bot it
   ])
 })
 
-it('names on a task result the model it ran on, and the one the main model stood in for', () => {
+it('keeps the task model in the details and a fallback warning in the visible label', () => {
   const result = { ...stamp(1, now), kind: 'task-result' as const, taskId: 't1', status: 'done' as const, text: '' }
   const entries = [
     { ...result, title: '日报', model: 'kimi-k2' },
     { ...result, seq: 2, title: '巡检', model: 'deepseek-flash', fallbackFrom: 'kimi-k2' },
   ]
-  expect(chatMessages({ entries, isStreaming: false, queued: [] }, MAIN_BOT, [MAIN_BOT], now).slice(1)).toEqual([
-    { kind: 'note', text: '任务「日报」完成 · kimi-k2' },
-    { kind: 'note', text: '任务「巡检」完成 · kimi-k2 连不上，用了主模型' },
+  expect(chatMessages({ entries, isStreaming: false, queued: [] }, MAIN_BOT, [MAIN_BOT], now)).toEqual([
+    { kind: 'task-result', text: '日报 · 已完成', time: '今天 12:00', model: 'kimi-k2' },
+    {
+      kind: 'task-result',
+      text: '巡检 · 已完成 · kimi-k2 连不上，用了主模型',
+      time: '今天 12:00',
+      model: 'deepseek-flash',
+    },
   ])
 })
 

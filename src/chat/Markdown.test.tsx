@@ -104,3 +104,70 @@ it('leaves a skill no bot has as plain text', () => {
   expect(screen.queryByRole('button')).toBeNull()
   expect(screen.getByText('xlsx')).toBeInTheDocument()
 })
+
+it('aligns numeric columns including the header and leaves mixed values alone', () => {
+  render(
+    <Markdown
+      text={
+        '| 仓库 | 新增 | 趋势 | 备注 |\n| --- | --- | --- | --- |\n| A | +1,200 | −18.6% | 12 |\n| B | — | 4% | 暂缺 |\n| **合计** | **1,200** | — | |'
+      }
+    />,
+  )
+  for (const value of ['新增', '趋势']) {
+    expect(screen.getByRole('columnheader', { name: value })).toHaveStyle({ textAlign: 'right' })
+  }
+  for (const value of ['+1,200', '−18.6%', '1,200']) {
+    expect(screen.getByRole('cell', { name: value })).toHaveStyle({ textAlign: 'right' })
+  }
+  expect(screen.getByRole('cell', { name: '12' })).not.toHaveStyle({ textAlign: 'right' })
+})
+
+it('respects explicit Markdown alignment even on numeric columns', () => {
+  render(<Markdown text={'| A | B |\n| :--- | :---: |\n| 12 | 34 |'} />)
+  expect(screen.getByRole('cell', { name: '12' })).toHaveStyle({ textAlign: 'left' })
+  expect(screen.getByRole('cell', { name: '34' })).toHaveStyle({ textAlign: 'center' })
+})
+
+it('preserves search highlighting, a nested list and a code sample around a table', () => {
+  render(
+    <Markdown
+      text={
+        '## 统计\n\n| 仓库 | 总数 |\n| --- | --- |\n| 桌面端 | **7,901** |\n\n1. 检查\n   - 记录\n\n```\n| a | b |\n|---|---|\n```'
+      }
+      highlight="901"
+    />,
+  )
+  expect(screen.getAllByRole('table')).toHaveLength(1)
+  expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('统计')
+  expect(screen.getByText('901', { selector: 'mark' })).toBeInTheDocument()
+  expect(screen.getByRole('columnheader', { name: '总数' })).toHaveStyle({ textAlign: 'right' })
+  expect(screen.getAllByRole('list')).toHaveLength(2)
+  expect(screen.getByRole('code')).toHaveTextContent('| a | b |')
+})
+
+it('turns consecutive bold numbered leads into a list without losing the rest of each paragraph', () => {
+  render(<Markdown text={'**1. 桌面端** 有新版本。\n\n**2. 插件** 有修复。\n\n**4. 其他**'} />)
+  const items = screen.getAllByRole('listitem')
+  expect(items).toHaveLength(2)
+  expect(items[0]).toHaveTextContent('桌面端 有新版本。')
+  expect(items[1]).toHaveTextContent('插件 有修复。')
+  expect(screen.getByText('4. 其他')).toBeVisible()
+})
+
+it('leaves a single bold number in a normal paragraph', () => {
+  render(<Markdown text={'**1. 这是一行**\n\n**3. 不连续**'} />)
+  expect(screen.queryByRole('list')).toBeNull()
+  expect(screen.getByText('1. 这是一行')).toBeVisible()
+})
+
+it('exposes a search match in a report even when the table would normally be folded', () => {
+  render(
+    <Markdown
+      text={'| 金额 |\n| --- |\n| 10 |\n| 20 |\n| 30 |\n| 40 |\n| 50 |'}
+      highlight="50"
+      onExpandTable={vi.fn()}
+    />,
+  )
+  expect(screen.getByText('50', { selector: 'mark' })).toBeVisible()
+  expect(screen.getByRole('table')).toBeVisible()
+})

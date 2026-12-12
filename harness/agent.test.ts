@@ -1165,7 +1165,12 @@ describe('background tasks', () => {
     const { store, harness } = setup(model)
     await harness.send('chief', '写份日报')
     await reported(store)
-    expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', status: 'done', text: '日报：三件事' })
+    expect(store.history('chief').at(-2)).toMatchObject({
+      kind: 'task-result',
+      status: 'done',
+      text: '日报：三件事',
+      isRoutine: false,
+    })
     expect(userText(chatCalls(model)[2])).toContain('任务「日报」')
     expect(userText(chatCalls(model)[2])).toContain('日报：三件事')
     expect(store.tasksOf('chief', 10)).toMatchObject([{ status: 'done' }])
@@ -1804,6 +1809,8 @@ describe('background tasks', () => {
     harness.startRoutine('chief', 'r1')
     await reported(store)
     expect(kinds(store)).toEqual(['task-result', 'bot'])
+    expect(store.history('chief')[0]).toMatchObject({ isRoutine: true })
+    expect(userText(chatCalls(model)[0])).toContain('例行任务「日报」')
     expect(store.tasksOf('chief', 10)).toMatchObject([
       { title: '日报', source: { kind: 'routine', routineId: 'r1' }, status: 'done' },
     ])

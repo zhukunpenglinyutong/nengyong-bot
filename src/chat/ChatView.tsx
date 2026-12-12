@@ -227,7 +227,7 @@ export function ChatView({
               messages={messages}
               botId={bot.id}
               focus={focus}
-              onFocusScroll={scroll.release}
+              onRead={scroll.release}
               streamedReplies={streamedReplies}
               bubbleColor={bubbleColor}
               selection={selection}

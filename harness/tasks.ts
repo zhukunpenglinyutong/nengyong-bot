@@ -57,6 +57,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     store.saveTask({ ...task, status: 'interrupted', endedAt: Date.now() })
     store.append(task.requestedBy, {
       kind: 'task-result',
+      isRoutine: task.source.kind === 'routine',
       taskId: task.id,
       title: task.title,
       status: 'failed',
@@ -245,6 +246,7 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const fallbackFrom = run?.fallbackFrom()
     deliver(task.requestedBy, {
       kind: 'task-result',
+      isRoutine: task.source.kind === 'routine',
       taskId,
       title: task.title,
       status,
