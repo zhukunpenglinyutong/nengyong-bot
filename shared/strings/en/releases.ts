@@ -2,6 +2,18 @@ import type { Strings } from '../../strings'
 
 export const releases: Strings['releases'] = {
   versions: {
+    '1.0.0-beta.8': {
+      title: 'Chat search and clearer reports',
+      others: [
+        'Delete a message on your computer or a paired device and the chat and sidebar update on your other connected devices. Bots no longer see the deleted message in quotes or chat summaries',
+        'If you quit after a task finishes but before its result reaches the chat, the app delivers the result once when you reopen it',
+        'You can no longer approve an ignored card, a duty card that a newer one replaced, or an expired skill card. If a skill update fails to save, the app restores the previous files',
+        'If a file changes during backup, the app asks you to retry after the file finishes saving. The previous backup stays available. If a restore fails to replace your data, the app tries to put the original data back and tells you where to find it if that fails',
+        'Sidebar status and skill usage counts load faster. Dragging or holding Shift to select a range of messages is smoother in long chats',
+        'New or resumed routines wait for the next scheduled time and skip past runs',
+        'If the app can’t save a change to your local connectors, it keeps your previous choices. A settings file that can’t be read no longer enables every coding agent',
+      ],
+    },
     '1.0.0-beta.7': {
       title: 'Duties with OKR mode, and a getting-started guide',
       others: [
@@ -77,6 +89,21 @@ export const releases: Strings['releases'] = {
     },
   },
   highlights: {
+    chatSearch: {
+      title: 'Find a message and jump back to it',
+      text: 'Press ⌘F or Ctrl+F to search bot names, your messages and bot replies from the sidebar. ⌥F and Alt+F work too. Chat results are grouped by bot. Open a match to jump to the original message with your search terms highlighted. Once you open a result, the search appears under Recent. You can revisit the last eight searches, remove one or clear them all.',
+      alt: 'Sidebar results for “sync” across four bots, with the matching word highlighted in the original GitHub daily report',
+    },
+    routineReports: {
+      title: 'See what changed and what needs follow-up',
+      text: 'Daily and weekly reports open with a short summary of what changed and why, followed by what needs your attention. If a mini app or file already holds the details, open it from the link at the end. Numeric columns align to the right for easier comparison. In routine reports with a mini app, click to expand tables longer than four rows. You can also ask the bot for the full details in chat.',
+      alt: 'A weekly report shows revenue growth and two follow-ups above a collapsed five-row table and a link to the revenue mini app',
+    },
+    compactSidebar: {
+      title: 'Idle bots take up just one line',
+      text: 'Idle and sleeping bots fit on one line in the sidebar. A second line appears when a bot is replying, running a task, queued or waiting for your decision, or when a task fails. Hover over a bot to see task progress, what went wrong or when its routines run next.',
+      alt: 'Idle bots on single lines in the sidebar, with a task under the release assistant’s name and a hover card showing its current step and upcoming routines',
+    },
     okr: {
       title: 'Duties and OKR mode: everyday rules in the duty, cycle goals when you want them',
       text: "A duty is now how a bot works day to day: one line on why it is here, up to 6 things it does (when, what, and how it counts), and what is not its job and whose it is (showing that bot's avatar and name when it belongs to another bot). Objectives and key results move into OKR mode, a global switch under Settings · General · Developer with a ? guide beside it; bots that already had objectives migrate to this quarter's OKR with the switch on, and everyone else starts with it off. While on, Core · Duty in the panel adds an OKR card below the duty card, and both open one dialog: switch on the left between the duty, the OKR overview and each KR; the overview shows overall progress, today's line and four states (On track, At risk, Behind and Met), and each KR lists how it counts, where the data comes from, your part and every progress report. Cycles default to the quarter, or a month or any span from 2 weeks to half a year set in chat, and the panel prompts for the next cycle once one ends. Turning OKR mode off keeps the OKRs and reports and pauses weekly reviews until you turn it back on.",
