@@ -1024,6 +1024,64 @@ describe('the message box', () => {
     expect(screen.queryByRole('list', { name: '待发送的附件' })).not.toBeInTheDocument()
   })
 
+  it('keeps messages in order while reading an attachment without delaying another bot or waiting for a reply', async () => {
+    const user = userEvent.setup()
+    const file = image()
+    const read = Promise.withResolvers<ArrayBuffer>()
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(read.promise)
+    vi.mocked(bridge.send).mockReturnValue(new Promise<void>(() => {}))
+    renderApp()
+    await user.upload(screen.getByLabelText('选择附件'), file)
+    await user.type(box(), '看这张图{enter}')
+    await user.type(box(), '有什么建议{enter}')
+    await user.click(screen.getByRole('button', { name: /健身教练/ }))
+    await user.type(screen.getByRole('textbox', { name: '跟 健身教练 说点什么' }), '早{enter}')
+    expect(bridge.send).toHaveBeenCalledTimes(1)
+    expect(bridge.send).toHaveBeenCalledWith('fitness', '早', [], null, null)
+
+    await act(async () => read.resolve(new ArrayBuffer(2)))
+    expect(bridge.send).toHaveBeenNthCalledWith(
+      2,
+      'chief',
+      '看这张图',
+      [expect.objectContaining({ name: 'a.png' })],
+      null,
+      null,
+    )
+    expect(bridge.send).toHaveBeenNthCalledWith(3, 'chief', '有什么建议', [], null, null)
+  })
+
+  it('sends a waiting reply without its deleted quote but keeps the quote on a pending answer', async () => {
+    const user = userEvent.setup()
+    const file = image()
+    const read = Promise.withResolvers<ArrayBuffer>()
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(read.promise)
+    renderApp()
+    await emit({ kind: 'entry', botId: 'chief', entry: { ...stamp(1), kind: 'bot', text: '待删除' } })
+    await user.upload(screen.getByLabelText('选择附件'), file)
+    await user.type(box(), '看图{enter}')
+    await user.click(within(screen.getByTestId('messages')).getByRole('button', { name: '回复' }))
+    await user.type(screen.getByRole('textbox', { name: '回复…' }), '说说看{enter}')
+    await emit({
+      kind: 'entry',
+      botId: 'chief',
+      entry: {
+        ...stamp(2),
+        kind: 'tool',
+        name: 'ask_user',
+        input: {},
+        output: { question: '需要预订吗？', answers: ['现在订', '先不订'] },
+      },
+    })
+    await user.click(await screen.findByRole('button', { name: '先不订' }))
+    await user.click(screen.getByRole('button', { name: /健身教练/ }))
+    await emit({ kind: 'deleted', botId: 'chief', seqs: [1], count: 1, preview: { reply: '', lastAt: null } })
+    expect(bridge.send).not.toHaveBeenCalled()
+    await act(async () => read.resolve(new ArrayBuffer(2)))
+    expect(bridge.send).toHaveBeenNthCalledWith(2, 'chief', '说说看', [], null, null)
+    expect(bridge.send).toHaveBeenNthCalledWith(3, 'chief', '先不订', [], 2, null)
+  })
+
   it('takes files dropped anywhere on the chat and shows a hint while they are dragged over it', async () => {
     renderApp()
     const chat = screen.getByRole('main')
@@ -1193,6 +1251,31 @@ describe('replying to a message', () => {
     expect(bridge.send).toHaveBeenCalledWith('fitness', '你好', [], null, null)
     await user.click(within(screen.getByRole('group', { name: '置顶区' })).getByRole('button', { name: /小满/ }))
     expect(screen.getByRole('textbox', { name: '回复…' })).toBeInTheDocument()
+  })
+
+  it('drops only the quote from a draft when its message is deleted while another chat is open', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await emit({ kind: 'entry', botId: 'chief', entry: { ...stamp(1), kind: 'bot', text: '待删除' } })
+    await user.click(messages().getByRole('button', { name: '回复' }))
+    await user.type(screen.getByRole('textbox', { name: '回复…' }), '看看附件')
+    await user.upload(screen.getByLabelText('选择附件'), new File(['附件'], '内容.txt', { type: 'text/plain' }))
+    await user.click(screen.getByRole('button', { name: /健身教练/ }))
+    await emit({ kind: 'entry', botId: 'fitness', entry: { ...stamp(1), kind: 'bot', text: '保留' } })
+    await user.click(messages().getByRole('button', { name: '回复' }))
+    await emit({ kind: 'deleted', botId: 'chief', seqs: [1], count: 0, preview: { reply: '', lastAt: null } })
+    expect(screen.getByRole('textbox', { name: '回复…' })).toBeInTheDocument()
+
+    await user.click(within(screen.getByRole('group', { name: '置顶区' })).getByRole('button', { name: /小满/ }))
+    expect(screen.queryByRole('button', { name: '取消回复' })).not.toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: '跟 小满 说点什么' }), '{enter}')
+    expect(bridge.send).toHaveBeenCalledWith(
+      'chief',
+      '看看附件',
+      [expect.objectContaining({ name: '内容.txt' })],
+      null,
+      null,
+    )
   })
 
   it('shows above a sent message what it replies to', async () => {

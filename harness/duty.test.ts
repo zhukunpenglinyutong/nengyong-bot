@@ -125,7 +125,7 @@ it('makes the weekly review a Monday 9:00 routine the first time it is turned on
   setReview(store, emit, 'writer', false)
   setReview(store, emit, 'writer', true)
   setReview(store, emit, 'writer', false)
-  expect(store.get().bots.writer.routines).toEqual([{ ...routine, isEnabled: false }])
+  expect(store.get().bots.writer.routines).toEqual([{ ...routine, isEnabled: false, enabledAt: expect.any(Number) }])
 })
 
 it('greets a new bot by asking what to take care of, quoting the one line it was made with', () => {

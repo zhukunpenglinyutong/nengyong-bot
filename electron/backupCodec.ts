@@ -9,7 +9,7 @@ import { strings } from '../shared/strings'
 /** How a place stores what a backup gives it: compressed on this computer, also sealed for the cloud. */
 export interface BackupCodec {
   blobName: (hash: string) => string // the name a file with this content is stored under
-  encode: (from: string, to: string) => Promise<void>
+  encode: (from: fs.ReadStream, to: string) => Promise<void>
   decode: (from: string, to: string) => Promise<void> // throws a readable reason when `from` was not encoded this way
   seal: (data: Buffer) => Promise<Buffer> // for the small things: a day's list of files
   open: (data: Buffer) => Promise<Buffer>
@@ -21,7 +21,7 @@ const gunzip = promisify(zlib.gunzip)
 /** For the backups on this computer: compressed, named by their content's hash. */
 export const PLAIN_CODEC: BackupCodec = {
   blobName: (hash) => hash,
-  encode: (from, to) => pipeline(fs.createReadStream(from), zlib.createGzip(), fs.createWriteStream(to)),
+  encode: (from, to) => pipeline(from, zlib.createGzip(), fs.createWriteStream(to)),
   decode: (from, to) =>
     pipeline(fs.createReadStream(from), zlib.createGunzip(), fs.createWriteStream(to)).catch((error) => {
       throw unreadable(error)
@@ -48,7 +48,7 @@ export function sealedCodec(dataKey: Buffer): BackupCodec {
       const iv = crypto.randomBytes(IV_BYTES)
       const cipher = crypto.createCipheriv('aes-256-gcm', blobKey, iv)
       await pipeline(
-        fs.createReadStream(from),
+        from,
         zlib.createGzip(),
         cipher,
         async function* (sealed) {

@@ -1,4 +1,4 @@
-import { type HarnessEvent, isUnfinished, type TaskView } from '../shared/bridge'
+import { type HarnessEvent, isUnfinished, type TaskResult, type TaskView } from '../shared/bridge'
 import type { Limits } from '../shared/limits'
 import { strings } from '../shared/strings'
 import { newId } from '../shared/newId'
@@ -53,17 +53,13 @@ export function createTaskRunner(options: TaskRunnerOptions) {
   let waiting: string[] = []
   const publish = (botId: string) => emit({ kind: 'tasks', botId, tasks: taskViews(store, botId) })
   const recorder = createTaskRecorder({ store, emit, publish })
+  for (const result of store.pendingResults()) {
+    const botId = store.task(result.taskId)?.requestedBy
+    if (botId && store.get().bots[botId]) store.append(botId, result)
+  }
   for (const task of store.unfinishedTasks()) {
-    store.saveTask({ ...task, status: 'interrupted', endedAt: Date.now() })
-    store.append(task.requestedBy, {
-      kind: 'task-result',
-      isRoutine: task.source.kind === 'routine',
-      taskId: task.id,
-      title: task.title,
-      status: 'failed',
-      text: strings().harness.tasks.interrupted,
-      flowId: task.flowId,
-    })
+    const result = saveResult(task, 'interrupted', strings().harness.tasks.interrupted, null)
+    if (result) store.append(task.requestedBy, result)
   }
 
   function start({ brief, ...fields }: NewTask): Task {
@@ -166,7 +162,12 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     const bot = state.bots[task.botId]
     if (!bot) throw new Error(strings().harness.unknownBot(task.botId))
     const mcp = await options.mcp.toolbox(serversOf(bot, options.mcp.configured()))
-    const onStatus = (text: string) => updateRunning(task.id, { statusText: text })
+    const onStatus = (statusText: string) => {
+      const current = store.task(task.id)
+      if (current?.status !== 'running') return
+      store.saveTask({ ...current, statusText })
+      publish(task.botId)
+    }
     const codingAgents = await options.codingAgents.found()
     const cliToolRules = await options.cliTools.rules()
     const [first] = store.range(task.id, 1, 1)
@@ -230,31 +231,31 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     })
   }
 
-  function updateRunning(taskId: string, patch: Partial<Task>): Task | undefined {
+  function finish(taskId: string, status: 'done' | 'failed', text: string, run: RunModel | null) {
     const task = store.task(taskId)
-    if (task?.status !== 'running') return undefined
-    const next = { ...task, ...patch }
-    store.saveTask(next)
-    publish(next.botId)
-    return next
+    if (task?.status !== 'running') return
+    const result = saveResult(task, status, text, run)
+    publish(task.botId)
+    if (result) deliver(task.requestedBy, result)
   }
 
-  function finish(taskId: string, status: 'done' | 'failed', text: string, run: RunModel | null) {
+  function saveResult(task: Task, status: 'done' | 'failed' | 'interrupted', text: string, run: RunModel | null) {
     const failureReason = status === 'failed' ? text : undefined
-    const task = updateRunning(taskId, { status, endedAt: Date.now(), failureReason })
-    if (!task) return
-    const fallbackFrom = run?.fallbackFrom()
-    deliver(task.requestedBy, {
-      kind: 'task-result',
-      isRoutine: task.source.kind === 'routine',
-      taskId,
-      title: task.title,
-      status,
-      text,
-      flowId: task.flowId,
-      model: run?.name(),
-      ...(fallbackFrom ? { fallbackFrom } : {}),
-    })
+    const result: TaskResult | undefined = store.get().bots[task.requestedBy]
+      ? {
+          kind: 'task-result',
+          isRoutine: task.source.kind === 'routine',
+          taskId: task.id,
+          title: task.title,
+          status: status === 'interrupted' ? 'failed' : status,
+          text,
+          flowId: task.flowId,
+          model: run?.name(),
+          fallbackFrom: run?.fallbackFrom(),
+        }
+      : undefined
+    store.saveTask({ ...task, status, endedAt: Date.now(), failureReason }, result)
+    return result
   }
 
   /** Stops every task as the app quits or restarts: what a task started must not run on without it. */
@@ -275,13 +276,13 @@ export function createTaskRunner(options: TaskRunnerOptions) {
     publish(task.botId)
   }
 
-  /** Stops what a bot being deleted still runs or has waiting; its rows go with the bot. */
-  function stopBot(botId: string) {
-    waiting = waiting.filter((id) => store.task(id)?.botId !== botId)
-    for (const [id, controller] of running) if (store.task(id)?.botId === botId) controller.abort()
+  /** Stop a deleted bot's work only once its rows have been removed successfully. */
+  function stopDeleted() {
+    waiting = waiting.filter((id) => store.task(id))
+    for (const [id, controller] of running) if (!store.task(id)) controller.abort()
   }
 
-  return { start, startRoutine, stop, stopBot, stopAll, startWaiting, process: recorder.process }
+  return { start, startRoutine, stop, stopDeleted, stopAll, startWaiting, process: recorder.process }
 }
 
 export type TaskRunner = ReturnType<typeof createTaskRunner>

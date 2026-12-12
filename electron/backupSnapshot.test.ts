@@ -68,6 +68,18 @@ it('stores a file that did not change between two days only once', async () => {
   expect(after.length).toBe(before.length + 1)
 })
 
+it('backs up a same-size edit even when the original modification time is preserved', async () => {
+  const note = path.join(dataDir, LIBRARY_DIR, 'notes', '周报.md')
+  fs.writeFileSync(note, 'first')
+  fs.utimesSync(note, AT / 1000, AT / 1000)
+  await backUp(AT)
+  fs.writeFileSync(note, 'later')
+  fs.utimesSync(note, AT / 1000, AT / 1000)
+  await backUp(AT + DAY_MS)
+  const toDir = await restored(idOf(AT + DAY_MS))
+  expect(fs.readFileSync(path.join(toDir, LIBRARY_DIR, 'notes', '周报.md'), 'utf8')).toBe('later')
+})
+
 it('keeps the last BACKUP_KEEP_DAYS days and the contents only older days needed go with them', async () => {
   for (let day = 0; day < BACKUP_KEEP_DAYS + 2; day += 1) {
     fs.writeFileSync(path.join(dataDir, LIBRARY_DIR, 'today.txt'), `day ${day}`)
@@ -87,6 +99,19 @@ it('replaces the backup of the same day instead of adding one', async () => {
   await backUp(AT)
   await backUp(AT + 60_000)
   expect(await snapshotsOf(place, COMPUTER.id)).toMatchObject([{ id: idOf(AT), at: AT + 60_000, computer: null }])
+})
+
+it('keeps the previous backup when a file changes between scanning and uploading', async () => {
+  await backUp(AT)
+  const note = path.join(dataDir, LIBRARY_DIR, 'notes', '周报.md')
+  fs.writeFileSync(note, 'first')
+  const files = await collectFiles(store, dataDir, workDir(), hashes)
+  fs.writeFileSync(note, 'later')
+  await expect(writeSnapshot(place, files, AT + 60_000, COMPUTER, nothing)).rejects.toThrow('周报.md')
+  expect(fs.readFileSync(path.join(await restored(idOf(AT)), LIBRARY_DIR, 'notes', '周报.md'), 'utf8')).toBe('# 周报')
+  fs.writeFileSync(note, 'first')
+  await backUp(AT + 120_000)
+  expect(fs.readFileSync(path.join(await restored(idOf(AT)), LIBRARY_DIR, 'notes', '周报.md'), 'utf8')).toBe('first')
 })
 
 it('keeps the backups of another computer of the same day apart, and names that computer', async () => {
@@ -127,7 +152,7 @@ it('refuses to restore a file whose content no longer matches its hash', async (
   await backUp(AT)
   const damaged = path.join(workDir(), 'damaged')
   fs.writeFileSync(damaged, '')
-  await PLAIN_CODEC.encode(damaged, `${damaged}.gz`)
+  await PLAIN_CODEC.encode(fs.createReadStream(damaged), `${damaged}.gz`)
   for (const name of await place.store.list('blobs')) await place.store.upload(`blobs/${name}`, `${damaged}.gz`)
   await expect(restored(idOf(AT))).rejects.toThrow('已经损坏')
 })

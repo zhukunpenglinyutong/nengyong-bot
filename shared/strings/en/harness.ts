@@ -10,6 +10,8 @@ export const harness: Strings['harness'] = {
     attachment: '(attachment)',
     traceTitle: 'Chat',
     quoteMissing: 'The message you are replying to is not in this chat',
+    summaryFailed:
+      'The model did not return a complete chat summary. Your history is intact. Try again or switch the main model.',
     noModel: 'Not set',
     outOfSteps: (maxSteps) =>
       `This turn used all ${maxSteps} steps before finishing, so the reply may be incomplete. Say “continue” to pick it up`,

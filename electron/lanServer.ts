@@ -76,10 +76,10 @@ export function createLanServer(options: Options) {
   const { devices, pairing } = options
   const streams = new Map<ServerResponse, string>() // open event streams, by the device each belongs to
   const sockets = new Set<Socket>()
-  let server: http.Server | null = null
+  let server: { listener: http.Server; ready: Promise<string | null> } | null = null
 
   const port = () => {
-    const address = server?.address()
+    const address = server?.listener.address()
     return typeof address === 'object' && address ? address.port : options.port
   }
   const onlineIds = () => new Set(streams.values())
@@ -149,39 +149,42 @@ export function createLanServer(options: Options) {
 
   return {
     /** Starts listening on every interface; resolves with why it could not, or null. */
-    listen: () =>
-      new Promise<string | null>((resolve) => {
-        if (server) return resolve(null)
-        const next = http.createServer((request, response) => {
-          handle(request, response).catch((error) => fail(response, error))
-        })
-        next.on('connection', (socket) => {
-          // the Host check stops browsers only; a program from the internet (a public IPv6 address, say) is cut off here
-          if (!isLocalAddress(socket.remoteAddress ?? '')) return void socket.destroy()
-          sockets.add(socket)
-          socket.on('close', () => sockets.delete(socket))
-        })
-        next.once('error', (error: NodeJS.ErrnoException) =>
+    listen() {
+      if (server) return server.ready
+      const listener = http.createServer((request, response) => {
+        handle(request, response).catch((error) => fail(response, error))
+      })
+      listener.on('connection', (socket) => {
+        // the Host check stops browsers only; a program from the internet (a public IPv6 address, say) is cut off here
+        if (!isLocalAddress(socket.remoteAddress ?? '')) return void socket.destroy()
+        sockets.add(socket)
+        socket.on('close', () => sockets.delete(socket))
+      })
+      const ready = new Promise<string | null>((resolve) => {
+        listener.once('error', (error: NodeJS.ErrnoException) => {
+          if (server?.listener !== listener) return resolve(null)
+          if (!listener.listening) server = null
           resolve(
             error.code === 'EADDRINUSE'
               ? strings().main.lan.portInUse(options.port)
               : strings().main.lan.cannotStart(error.message),
-          ),
-        )
-        next.listen(options.port, () => {
-          server = next
-          resolve(null)
+          )
         })
-      }),
+        listener.once('close', () => resolve(null))
+        listener.listen(options.port, () => resolve(null))
+      })
+      server = { listener, ready }
+      return ready
+    },
     close() {
-      server?.close()
+      server?.listener.close()
       server = null
       for (const socket of sockets) socket.destroy()
       streams.clear()
     },
     /** Where a device opens it, while it listens: this computer's LAN address. */
     address: () => {
-      const ip = server && lanAddresses()[0]
+      const ip = server?.listener.listening && lanAddresses()[0]
       return ip ? `http://${ip}:${port()}` : null
     },
     onlineIds,

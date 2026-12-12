@@ -401,12 +401,14 @@ it('updates the chat and sidebar together when a reply is deleted on any device'
     { kind: 'entry', botId: 'chief', entry: user(1, 'a') },
     { kind: 'entry', botId: 'chief', entry: reply(2, 'b') },
     { kind: 'entry', botId: 'chief', entry: reply(3, 'c') },
+    { kind: 'sent', botId: 'chief', quoteSeq: 2 },
+    { kind: 'sent', botId: 'chief', quoteSeq: 3 },
     { kind: 'decisions', botId: 'chief', count: 0 },
     { kind: 'deleted', botId: 'chief', seqs: [1, 3], count: 1, preview: { reply: 'b', lastAt: 2 } },
     { kind: 'decision-counts', counts: { chief: 0 } },
   ])
   expect(state.chief.entries.map((entry) => entry.seq)).toEqual([2])
-  expect(state.chief).toMatchObject({ preview: 'b', lastAt: 2, decisions: 1 })
+  expect(state.chief).toMatchObject({ preview: 'b', lastAt: 2, decisions: 1, answering: [2] })
 })
 
 it('keeps a chat empty when a preview read before the deletion arrives late', () => {

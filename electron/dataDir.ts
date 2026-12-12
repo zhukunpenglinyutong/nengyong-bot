@@ -100,15 +100,32 @@ export function checkBackup(source: string, dataDir: string) {
 export function importData(store: Store, dataDir: string, source: string, now = new Date()): string {
   store.close()
   const kept = `${dataDir}.before-import-${stamp(now)}`
-  fs.renameSync(dataDir, kept)
+  const staging = fs.mkdtempSync(`${dataDir}.import-`)
+  let movedCurrent = false
   try {
-    fs.cpSync(source, dataDir, { recursive: true })
-    renameLegacyDatabase(dataDir)
+    fs.cpSync(source, staging, { recursive: true })
+    renameLegacyDatabase(staging)
+    checkBackup(staging, dataDir)
+    fs.renameSync(dataDir, kept)
+    movedCurrent = true
+    fs.renameSync(staging, dataDir)
   } catch (error) {
-    fs.rmSync(dataDir, { recursive: true, force: true })
-    fs.renameSync(kept, dataDir)
     const reason = error instanceof Error ? error.message : String(error)
-    throw new Error(strings().main.data.importFailed(reason))
+    let message = strings().main.data.importFailed(reason)
+    if (movedCurrent) {
+      try {
+        fs.renameSync(kept, dataDir)
+      } catch (rollbackError) {
+        const failure = rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+        message = strings().main.data.importRollbackFailed(kept, failure)
+      }
+    }
+    try {
+      fs.rmSync(staging, { recursive: true, force: true })
+    } catch (cleanupError) {
+      throw new Error(message, { cause: cleanupError })
+    }
+    throw new Error(message, { cause: error })
   }
   return kept
 }

@@ -129,9 +129,11 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
       throw new Error(strings().harness.skills.full(MAX_SKILLS, MAX_SKILLS - skillsOf(botId).length))
     try {
       for (const { skill, files } of chosen) {
-        placeFiles(path.join(dir, `${STAGING_PREFIX}${view.offer}-${skill.name}`), folderOf(botId, skill.name), files)
+        const staging = path.join(dir, `${STAGING_PREFIX}${view.offer}-${skill.name}`)
         const record = Skill.parse({ ...skill, installedAt: Date.now() }) // drops what only the card needs
-        store.updateBot(botId, { skills: [...skillsOf(botId).filter((each) => each.name !== record.name), record] })
+        placeFiles(staging, folderOf(botId, skill.name), files, () => {
+          store.updateBot(botId, { skills: [...skillsOf(botId).filter((each) => each.name !== record.name), record] })
+        })
       }
     } finally {
       if (chosen.length) publish(botId)
@@ -266,9 +268,10 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
 
 export type Skills = ReturnType<typeof createSkills>
 
-/** Writes a skill's files to `staging`, then puts that in place of `target`: the version there stays until the new one is in. */
-function placeFiles(staging: string, target: string, files: SkillFiles) {
+/** Keep the previous folder until the new files and their record are both in place. */
+function placeFiles(staging: string, target: string, files: SkillFiles, save: () => void) {
   const replaced = `${staging}-replaced`
+  let isPlaced = false
   try {
     for (const [file, data] of files) {
       fs.mkdirSync(path.dirname(path.join(staging, file)), { recursive: true })
@@ -277,9 +280,12 @@ function placeFiles(staging: string, target: string, files: SkillFiles) {
     fs.mkdirSync(path.dirname(target), { recursive: true })
     if (fs.existsSync(target)) fs.renameSync(target, replaced)
     fs.renameSync(staging, target)
+    isPlaced = true
+    save()
   } catch (error) {
-    fs.rmSync(staging, { recursive: true, force: true })
+    if (isPlaced) fs.renameSync(target, staging)
     if (fs.existsSync(replaced) && !fs.existsSync(target)) fs.renameSync(replaced, target)
+    fs.rmSync(staging, { recursive: true, force: true })
     throw error
   }
   fs.rmSync(replaced, { recursive: true, force: true })

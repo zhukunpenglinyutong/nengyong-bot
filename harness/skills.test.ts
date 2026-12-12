@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessEvent } from '../shared/bridge'
 import type { SkillOffer } from '../shared/skill'
 import { createSkills } from './skills'
@@ -112,6 +112,35 @@ describe('an install card', () => {
     expect(offer.skills[0]?.replaces).toBe('1.0.0')
     skills.answer('balance', offer.offer, ['pdf'])
     expect(store.get().bots.balance?.skills).toMatchObject([{ name: 'pdf', version: '1.1.0' }])
+  })
+
+  it('restores the previous files if saving the replacement fails and lets the same card retry', async () => {
+    const skills = setup()
+    await install(skills, 'balance', 'pdf')
+    const root = skills.folder('balance', 'pdf')
+    const original = fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8')
+    const offer = await skills.offer('balance', 'balance', folder('pdf', '2.0.0'))
+    vi.spyOn(store, 'updateBot').mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+    const answer = () => skills.answer('balance', offer.offer, ['pdf'])
+    expect(answer).toThrow('disk full')
+    expect(fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8')).toBe(original)
+    expect(skills.views('balance')).toMatchObject([{ version: '1.0.0' }])
+    answer()
+    expect(skills.views('balance')).toMatchObject([{ version: '2.0.0' }])
+    expect(fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8')).toContain('version: 2.0.0')
+  })
+
+  it('leaves no unrecorded files if saving a first install fails', async () => {
+    const skills = setup()
+    const offer = await skills.offer('balance', 'balance', folder('pdf'))
+    vi.spyOn(store, 'updateBot').mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+    expect(() => skills.answer('balance', offer.offer, ['pdf'])).toThrow('disk full')
+    expect(fs.existsSync(path.join(skillsDir(), 'balance', 'pdf'))).toBe(false)
+    expect(skills.views('balance')).toEqual([])
   })
 
   it('records a skill only the user calls on, as SKILL.md says', async () => {

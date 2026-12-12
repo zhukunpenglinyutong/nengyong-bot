@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { createStore, type Store } from '../harness/store'
 import {
   checkBackup,
@@ -66,6 +66,55 @@ it('imports a backup in place of the current data and keeps the current data nex
 it('refuses to import a folder that holds no Nengyong Bot database', () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'random-'))
   expect(() => checkBackup(folder, dataDir)).toThrow('没有 Nengyong Bot 的数据')
+})
+
+it('keeps the current data if the database disappears while the import is being confirmed', () => {
+  const backup = exportData(store, dataDir, fs.mkdtempSync(path.join(os.tmpdir(), 'export-')), appDir)
+  checkBackup(backup, dataDir)
+  fs.unlinkSync(path.join(backup, DATABASE_FILE))
+  expect(() => importData(store, dataDir, backup)).toThrow('导入失败')
+  expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }])
+  expect(fs.readdirSync(home)).toEqual(['data'])
+})
+
+it('puts the current data back if the replacement cannot move into place', () => {
+  const backup = exportData(store, dataDir, fs.mkdtempSync(path.join(os.tmpdir(), 'export-')), appDir)
+  store.append('chief', { kind: 'user', text: '导出之后的消息' })
+  const rename = fs.renameSync
+  const move = vi
+    .spyOn(fs, 'renameSync')
+    .mockImplementationOnce(rename)
+    .mockImplementationOnce(() => {
+      throw new Error('disk busy')
+    })
+  try {
+    expect(() => importData(store, dataDir, backup)).toThrow('disk busy')
+  } finally {
+    move.mockRestore()
+  }
+  expect(entriesIn(dataDir)).toMatchObject([{ text: '你好' }, { text: '导出之后的消息' }])
+  expect(fs.readdirSync(home)).toEqual(['data'])
+})
+
+it('reports where the current data is kept when both replacement and rollback fail', () => {
+  const backup = exportData(store, dataDir, fs.mkdtempSync(path.join(os.tmpdir(), 'export-')), appDir)
+  store.append('chief', { kind: 'user', text: '导出之后的消息' })
+  const now = new Date('2026-11-18T23:05:00+08:00')
+  const kept = `${dataDir}.before-import-2026-11-18 2305`
+  const rename = fs.renameSync
+  const move = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (to === dataDir) throw new Error('disk busy')
+    rename(from, to)
+  })
+  try {
+    expect(() => importData(store, dataDir, backup, now)).toThrow(
+      new Error(`导入失败，没能把原数据放回原处（disk busy）。原数据保留在 ${kept}。`),
+    )
+  } finally {
+    move.mockRestore()
+  }
+  expect(entriesIn(kept)).toMatchObject([{ text: '你好' }, { text: '导出之后的消息' }])
+  expect(fs.readdirSync(home)).toEqual([path.basename(kept)])
 })
 
 it('refuses to import the data dir into itself', () => {

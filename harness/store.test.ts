@@ -346,6 +346,18 @@ it('leaves deleted messages out of the history, a stretch by seq and the last re
   expect(store.preview('chief').reply).toBe('')
 })
 
+it('invalidates an older build’s summary that may include a deleted message', () => {
+  const store = createStore(file)
+  store.syncRoster([{ id: 'chief', name: 'CEO' }])
+  store.append('chief', { kind: 'user', text: '旧地址' })
+  store.updateBot('chief', { summary: '旧地址', summarizedUpTo: 1 })
+  store.close()
+  raw("insert into deleted (transcript_id, seq) values ('chief', 1)")
+  const reopened = createStore(file)
+  expect(reopened.get().bots.chief).toMatchObject({ summary: '', summarizedUpTo: 0 })
+  reopened.close()
+})
+
 it('keeps numbering after a deleted last message, so a new one never takes its seq', () => {
   const store = createStore(file)
   store.append('chief', { kind: 'user', text: 'a' })
@@ -426,6 +438,29 @@ it('keeps deletions across a reopen', () => {
   store.deleteMessages('chief', [1])
   store.close()
   expect(texts(createStore(file).history('chief'))).toEqual(['b'])
+})
+
+it('leaves the sidebar in sync with the roster if writing the roster fails', () => {
+  const store = createStore(file)
+  const original = SidebarState.parse({ bots: [MAIN_BOT] })
+  store.saveSidebar(original)
+  raw(
+    "create trigger fail_roster before update on kv when new.key = 'state' begin select raise(abort, 'disk full'); end",
+  )
+  const renamed = { ...MAIN_BOT, name: '新名字' }
+  expect(() => store.saveSidebar({ ...original, bots: [renamed] })).toThrow('disk full')
+  expect(store.sidebar()).toEqual(original)
+  expect(store.get().bots[MAIN_BOT.id].name).toBe(MAIN_BOT.name)
+})
+
+it('keeps the whole bot when deleting it fails while saving the remaining brains', () => {
+  const store = createStore(file)
+  store.syncRoster([{ id: 'chief', name: 'CEO' }])
+  store.append('chief', { kind: 'user', text: '保留' })
+  raw("create trigger fail_save before update on kv begin select raise(abort, 'disk full'); end")
+  expect(() => store.deleteBot('chief')).toThrow('disk full')
+  expect(store.get().roster).toContain('chief')
+  expect(texts(store.history('chief'))).toEqual(['保留'])
 })
 
 it('deletes a bot with its chat, task, usage and place in the recycle bin', () => {

@@ -138,6 +138,20 @@ const stamp = { seq: z.number(), at: z.number() }
 export const Quote = z.object({ seq: z.number(), text: z.string() })
 export type Quote = z.infer<typeof Quote>
 
+/** What a task hands back to the chat that started it, before the chat assigns its seq and time. */
+export const TaskResult = z.object({
+  kind: z.literal('task-result'),
+  isRoutine: z.boolean().optional(),
+  taskId: z.string(),
+  title: z.string(),
+  status: z.enum(['done', 'failed']),
+  text: z.string(),
+  flowId: z.string().optional(), // the flow of this chat's bot the task followed
+  model: z.string().optional(), // what it ran on, absent on results from before it was recorded
+  fallbackFrom: z.string().optional(), // as on a bot entry
+})
+export type TaskResult = z.infer<typeof TaskResult>
+
 /** One record of a transcript: a bot's chat or a task's run. Append-only. */
 export const Entry = z.discriminatedUnion('kind', [
   z.object({
@@ -163,18 +177,7 @@ export const Entry = z.discriminatedUnion('kind', [
   }),
   z.object({ ...stamp, kind: z.literal('from-bot'), from: z.string(), text: z.string() }), // a task's brief; in older chats, a request from another bot
   z.object({ ...stamp, kind: z.literal('routine'), name: z.string(), text: z.string() }),
-  z.object({
-    ...stamp,
-    kind: z.literal('task-result'),
-    isRoutine: z.boolean().optional(),
-    taskId: z.string(),
-    title: z.string(),
-    status: z.enum(['done', 'failed']),
-    text: z.string(),
-    flowId: z.string().optional(), // the flow of this chat's bot the task followed
-    model: z.string().optional(), // what it ran on, absent on results from before it was recorded
-    fallbackFrom: z.string().optional(), // as on a bot entry
-  }), // what a task handed back to the chat of the bot that started it
+  TaskResult.extend(stamp),
   // the user's answer to an install card in this chat: the skills ticked, installed on `botId`; none when turned down
   z.object({
     ...stamp,

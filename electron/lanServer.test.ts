@@ -81,6 +81,29 @@ it('serves the app to anyone on the network', async () => {
   expect(reply.body).toBe('<!doctype html>')
 })
 
+it('stays closed when access is turned off before the listener is ready', async () => {
+  server.close()
+  const opening = server.listen()
+  server.close()
+  expect(await opening).toBeNull()
+  await expect(request('GET', '/')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+})
+
+it('serves only the latest listener when access is turned on again immediately', async () => {
+  server.close()
+  const opening = server.listen()
+  server.close()
+  const reopened = server.listen()
+  expect(await Promise.all([opening, reopened])).toEqual([null, null])
+  expect((await request('GET', '/')).status).toBe(200)
+})
+
+it('shares a pending start between concurrent requests to turn access on', async () => {
+  server.close()
+  expect(await Promise.all([server.listen(), server.listen()])).toEqual([null, null])
+  expect((await request('GET', '/')).status).toBe(200)
+})
+
 it("keeps the app out of other sites' frames", async () => {
   expect((await request('GET', '/')).headers['x-frame-options']).toBe('DENY')
 })
@@ -197,7 +220,7 @@ it('turns a removed device away', async () => {
   expect((await post('/api/call/history', ['chief'], { cookie })).status).toBe(401)
 })
 
-it('says the port is taken when another program holds it', async () => {
+it('reports a busy port and retries when it becomes available', async () => {
   const second = createLanServer({
     port,
     devices,
@@ -210,7 +233,18 @@ it('says the port is taken when another program holds it', async () => {
     maxBodyBytes: () => 0,
     onOnlineChange,
   })
-  expect(await second.listen()).toBe(`端口 ${port} 被别的程序占用了`)
+  try {
+    const busy = `端口 ${port} 被别的程序占用了`
+    expect(await Promise.all([second.listen(), second.listen()])).toEqual([busy, busy])
+    const canceled = second.listen()
+    second.close()
+    server.close()
+    const reopened = second.listen()
+    expect(await Promise.all([canceled, reopened])).toEqual([null, null])
+    expect((await request('GET', '/')).status).toBe(200)
+  } finally {
+    second.close()
+  }
 })
 
 function freePort() {

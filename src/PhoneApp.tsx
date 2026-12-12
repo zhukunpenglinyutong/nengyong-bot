@@ -82,6 +82,7 @@ export function PhoneApp({ bridge, connection, initialSidebar }: Props) {
   }
   const harness = useHarness(bridge, {
     activeId: shownId,
+    drafts,
     sidebar,
     canSave: false, // the computer keeps the sidebar: a phone reads it and never writes it back
     isDebug: false,

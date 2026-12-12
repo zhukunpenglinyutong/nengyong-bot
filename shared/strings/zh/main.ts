@@ -26,6 +26,8 @@ export const main = {
     importInUse: '不能导入当前正在使用的数据目录',
     noData: (file: string) => `这个文件夹里没有 Nengyong Bot 的数据（${file}）`,
     importFailed: (reason: string) => `导入失败，数据没有改动：${reason}`,
+    importRollbackFailed: (kept: string, reason: string) =>
+      `导入失败，没能把原数据放回原处（${reason}）。原数据保留在 ${kept}。`,
     copyFailed: (reason: string) => `复制数据失败：${reason}`,
   },
   dataLeftApp: {

@@ -41,7 +41,7 @@ export function createTaskRecorder({ store, emit, publish }: RecorderOptions) {
     clearTimeout(timers.get(taskId))
     timers.delete(taskId)
     const task = store.task(taskId)
-    if (!task) return
+    if (!task) return forget(taskId)
     const process = processes.get(taskId)
     if (process && changed.delete(taskId)) {
       store.saveProcess(process)

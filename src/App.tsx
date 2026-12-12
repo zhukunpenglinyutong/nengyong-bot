@@ -123,6 +123,7 @@ export function App({ bridge, initialSidebar = INITIAL_SIDEBAR, needsOnboarding 
     )
   const harness = useHarness(bridge, {
     activeId: bot.id,
+    drafts,
     sidebar,
     canSave: onboarding !== 'deciding',
     isDebug: preferences.isDebug,

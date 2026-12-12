@@ -3,7 +3,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { dueRoutines, NewRoutine, Routine, routineViews, scheduleRoutines } from './routines'
+import {
+  dueRoutines,
+  NewRoutine,
+  patchRoutine,
+  Routine,
+  routineViews,
+  scheduleRoutines,
+  updateRoutines,
+} from './routines'
 import { createStore } from './store'
 import type { BotBrain, HarnessState } from './types'
 import { dutyOf } from '../shared/duty'
@@ -104,7 +112,7 @@ function scheduledEveryMinute(start: string) {
   const run = vi.fn()
   const emit = vi.fn()
   scheduleRoutines(store, emit, run)
-  return { run, emit }
+  return { run, emit, store }
 }
 
 it('starts a routine when its time comes and refreshes its next run on the panel', async () => {
@@ -112,6 +120,29 @@ it('starts a routine when its time comes and refreshes its next run on the panel
   await vi.advanceTimersByTimeAsync(30_000) // 00:00:20, the 00:00 run starts
   expect(run).toHaveBeenCalledWith('chief', 'r1')
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'routines', botId: 'chief' }))
+})
+
+it('does not catch up a minute that passed before a routine was created or resumed between ticks', async () => {
+  const { run, emit, store } = scheduledEveryMinute('2026-11-18T23:59:50Z')
+  patchRoutine(store, emit, 'chief', 'r1', { isEnabled: false })
+  await vi.advanceTimersByTimeAsync(15_000) // 00:00:05
+  patchRoutine(store, emit, 'chief', 'r1', { isEnabled: true })
+  updateRoutines(store, emit, 'chief', (routines) => [...routines, daily8({ id: 'r2', cron: '* * * * *' })])
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(run).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(run.mock.calls).toEqual([
+    ['chief', 'r1'],
+    ['chief', 'r2'],
+  ])
+})
+
+it('still runs a minute that passed before an unrelated routine edit between ticks', async () => {
+  const { run, emit, store } = scheduledEveryMinute('2026-11-18T23:59:50Z')
+  await vi.advanceTimersByTimeAsync(15_000)
+  patchRoutine(store, emit, 'chief', 'r1', { flowId: 'f1' })
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(run).toHaveBeenCalledWith('chief', 'r1')
 })
 
 it('does not run a time twice when the clock is set back', async () => {

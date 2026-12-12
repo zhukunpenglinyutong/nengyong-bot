@@ -38,6 +38,7 @@ const BotBrainFields = z.object({
   memories: orDefault(listOf(Fact), []),
   summary: orDefault(z.string(), ''), // compressed older conversation
   summarizedUpTo: orDefault(z.number(), 0), // seq of the last entry folded into `summary`
+  summarizedDeletions: z.number().int().nonnegative().optional().catch(undefined),
   routines: orDefault(listOf(Routine), []),
   flows: orDefault(listOf(Flow), []),
   miniApps: orDefault(listOf(MiniApp), []), // their pages and data are files in the library: see miniApps.ts

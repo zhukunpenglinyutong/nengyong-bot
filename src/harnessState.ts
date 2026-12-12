@@ -142,6 +142,7 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
       const thread = threadOf(state, event.botId)
       return patch(state, event.botId, {
         entries: thread.entries.filter((entry) => !deleted.has(entry.seq)),
+        answering: thread.answering.filter((seq) => !deleted.has(seq)),
         deletionCount: (thread.deletionCount ?? 0) + 1,
         preview: event.preview.reply,
         lastAt: event.preview.lastAt,

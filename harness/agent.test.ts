@@ -361,6 +361,65 @@ describe('harness turn', () => {
     ])
   })
 
+  it('stops sending a deleted message through a quote on a reply already recorded', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('好'), step('继续')] })
+    const { store, harness } = setup(model)
+    store.append('chief', { kind: 'bot', text: '旧地址' })
+    await harness.send('chief', '记下了', [], 1)
+    harness.deleteMessages('chief', [1])
+    await harness.send('chief', '下一件事')
+    expect(JSON.stringify(transcriptOf(model, 1))).not.toContain('旧地址')
+    expect(JSON.stringify(transcriptOf(model, 1))).toContain('记下了')
+  })
+
+  it('preserves a queued reply but drops its quote when the original is deleted', async () => {
+    const { model, release, isBusy } = holdFirstTurn()
+    const { store, harness } = setup(model)
+    const first = harness.send('chief', '旧地址')
+    await vi.waitFor(isBusy)
+    const next = harness.send('chief', '下一件事', [], 1)
+    harness.deleteMessages('chief', [1])
+    release()
+    await Promise.all([first, next])
+    expect(JSON.stringify(transcriptOf(model, 1))).not.toContain('旧地址')
+    const reply = store.history('chief').find((entry) => entry.kind === 'user')
+    expect(reply?.text).toBe('下一件事')
+    expect(reply?.quote).toBeUndefined()
+  })
+
+  it('retains a dismissed bot’s files if its database deletion fails', () => {
+    const { store, harness } = setup(null)
+    store.syncRoster([MAIN_BOT])
+    const folder = path.join(dir, 'skills', 'secretary', 'notes')
+    const file = path.join(folder, 'SKILL.md')
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(file, '笔记')
+    vi.spyOn(store, 'deleteBot').mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+    expect(() => harness.deleteBot('secretary')).toThrow('disk full')
+    expect(fs.readFileSync(file, 'utf8')).toBe('笔记')
+    harness.deleteBot('secretary')
+    expect(fs.existsSync(folder)).toBe(false)
+  })
+
+  it('allows deletion to be retried if the dismissed bot’s files are busy', () => {
+    const { store, harness } = setup(null)
+    store.syncRoster([MAIN_BOT])
+    store.append('secretary', { kind: 'user', text: '保留' })
+    const removal = vi.spyOn(fs, 'rmSync').mockImplementationOnce(() => {
+      throw new Error('EBUSY')
+    })
+    try {
+      expect(() => harness.deleteBot('secretary')).toThrow('EBUSY')
+    } finally {
+      removal.mockRestore()
+    }
+    expect(store.history('secretary')).toMatchObject([{ text: '保留' }])
+    harness.deleteBot('secretary')
+    expect(store.history('secretary')).toEqual([])
+  })
+
   it('lets the user ignore a question without waking the bot, and take that back', async () => {
     const ask = { question: '今早的日报没跑成，现在补一次吗？', answers: ['现在补一次', '不补'] }
     const model = new MockLanguageModelV4({
@@ -1036,6 +1095,105 @@ describe('harness turn', () => {
     expect(JSON.stringify(model.doStreamCalls[0].prompt.at(-1)).match(/- \[t\d+\] 调研 \d+：/g)).toHaveLength(50)
   })
 
+  it('keeps the summary for a recent deletion but rebuilds it without a deleted older message', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step('好')] })
+    const { store, harness } = setup(model)
+    for (const text of ['旧地址', '保留的消息', '最近一条']) store.append('chief', { kind: 'user', text })
+    store.updateBot('chief', { summary: '旧地址和其他信息', summarizedUpTo: 2 })
+    harness.deleteMessages('chief', [3])
+    expect(store.get().bots.chief.summary).toContain('旧地址')
+    harness.deleteMessages('chief', [1])
+    await harness.send('chief', '继续')
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).not.toContain('旧地址')
+    expect(JSON.stringify(transcriptOf(model, 0))).toContain('保留的消息')
+  })
+
+  it('discards a summary if the user deletes one of its inputs while the model is writing it', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step('好')],
+      doGenerate: async () => {
+        harness.deleteMessages('chief', [1])
+        return {
+          content: [{ type: 'text', text: '旧地址' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage,
+          warnings: [],
+        }
+      },
+    })
+    const { store, harness } = setup(model, () => ({ recentEntries: 2 }))
+    for (const text of ['旧地址', '保留的消息', '三', '四']) store.append('chief', { kind: 'user', text })
+    await harness.send('chief', '继续')
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).not.toContain('旧地址')
+    expect(JSON.stringify(transcriptOf(model, 0))).toContain('保留的消息')
+  })
+
+  it.each([
+    { text: '   ', reason: 'stop' as const },
+    { text: '不完整', reason: 'length' as const },
+  ])('retains the previous summary when its replacement is unusable ($reason)', async ({ text, reason }) => {
+    const model = new MockLanguageModelV4({
+      doGenerate: {
+        content: [{ type: 'text', text }],
+        finishReason: { unified: reason, raw: undefined },
+        usage,
+        warnings: [],
+      },
+    })
+    const { store, harness } = setup(model, () => ({ recentEntries: 10 }))
+    for (let index = 0; index < 21; index++) store.append('chief', { kind: 'user', text: '历史' })
+    store.updateBot('chief', { summary: '之前的摘要', summarizedUpTo: 1 })
+    await harness.send('chief', '接着说')
+    expect(store.get().bots.chief).toMatchObject({ summary: '之前的摘要', summarizedUpTo: 1 })
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'error' }))
+    expect(model.doStreamCalls).toHaveLength(0)
+  })
+
+  it('accepts a complete summary from a compatible model that omits the finish reason', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step('好')],
+      doGenerate: {
+        content: [{ type: 'text', text: '完整摘要' }],
+        finishReason: { unified: 'other', raw: undefined },
+        usage,
+        warnings: [],
+      },
+    })
+    const { store, harness } = setup(model, () => ({ recentEntries: 10 }))
+    for (let index = 0; index < 20; index++) store.append('chief', { kind: 'user', text: '历史' })
+    await harness.send('chief', '继续')
+    expect(systemOf(model, 0)).toContain('完整摘要')
+  })
+
+  it('rebuilds a long summary in bounded batches and reuses it after a restart', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step('好')],
+      doGenerate: {
+        content: [{ type: 'text', text: '新摘要' }],
+        finishReason: { unified: 'stop', raw: undefined },
+        usage,
+        warnings: [],
+      },
+    })
+    const { store, harness } = setup(model, () => ({ recentEntries: 10 }))
+    for (let index = 1; index <= 70; index++) store.append('chief', { kind: 'user', text: `msg-${index}-` })
+    store.updateBot('chief', { summary: '旧摘要', summarizedUpTo: 60 })
+    harness.deleteMessages('chief', [1])
+    await harness.send('chief', '继续')
+    const prompts = model.doGenerateCalls.map((call) => JSON.stringify(call.prompt))
+    expect(prompts.length).toBeGreaterThan(1)
+    for (const prompt of prompts) {
+      expect(prompt.match(/msg-\d+-/g)?.length).toBeLessThanOrEqual(20)
+      expect(prompt).not.toContain('msg-1-')
+      expect(prompt).not.toContain('旧摘要')
+    }
+    expect(transcriptOf(model, 0)).toHaveLength(10)
+    store.close()
+    const reopened = setup(model).store
+    expect(reopened.get().bots.chief.summary).toBe('新摘要')
+    reopened.close()
+  })
+
   it('folds old turns into a summary once the transcript grows', async () => {
     const model = new MockLanguageModelV4({
       doStream: [step('ok')],
@@ -1206,6 +1364,48 @@ describe('background tasks', () => {
     expect(userText(chatCalls(model)[2])).toContain('任务「日报」')
     expect(userText(chatCalls(model)[2])).toContain('日报：三件事')
     expect(store.tasksOf('chief', 10)).toMatchObject([{ status: 'done' }])
+  })
+
+  it('recovers a finished task exactly once if the app quits before its busy chat reads the result', async () => {
+    const chat = gate()
+    const model = scriptedModel({
+      chat: [now(undefined, [startTask('调研')]), chat.held('开了。')],
+      task: [now('调研完了')],
+    })
+    const { store, harness } = setup(model)
+    const sending = harness.send('chief', '调研一下')
+    const snapshot = path.join(dir, 'snapshot.db')
+    try {
+      await vi.waitFor(() => expect(store.tasksOf('chief', 1)[0]?.status).toBe('done'))
+      expect(kinds(store)).not.toContain('task-result')
+      store.backupTo(snapshot)
+    } finally {
+      chat.open()
+      await sending
+      await reported(store)
+      store.close()
+    }
+    const restarted = scriptedModel({ chat: [], task: [] })
+    const normal = setup(restarted).store
+    expect(kinds(normal).filter((kind) => kind === 'task-result')).toHaveLength(1)
+    normal.close()
+    fs.renameSync(snapshot, path.join(dir, 'nengyongbot.db'))
+    for (let restart = 0; restart < 2; restart++) {
+      const reopened = setup(restarted).store
+      expect(reopened.history('chief').filter((entry) => entry.kind === 'task-result')).toMatchObject([
+        { title: '调研', text: '调研完了', status: 'done' },
+      ])
+      reopened.close()
+    }
+    expect(restarted.doStreamCalls).toHaveLength(0)
+  })
+
+  it('records the failed routine in its chat even when there is no model available to reply', async () => {
+    const { store, harness } = setup(null)
+    withRoutine(store, true)
+    harness.startRoutine('chief', 'r1')
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'error', code: 'no-key' })))
+    expect(store.history('chief')).toMatchObject([{ kind: 'task-result', isRoutine: true, status: 'failed' }])
   })
 
   it('answers the user while a task is still running', async () => {
