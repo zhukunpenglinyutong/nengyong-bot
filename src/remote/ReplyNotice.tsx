@@ -8,7 +8,7 @@ import { strings } from '../../shared/strings'
 
 const SHOWN_MS = 4000
 
-export interface Reply {
+interface Reply {
   id: number
   bot: Bot
   text: string

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Quote } from '../../shared/bridge'
 
 /** What is written to one bot and not sent yet; each bot keeps its own while another is open or the chat is closed. */
-export interface Draft {
+interface Draft {
   text: string
   files: File[]
   quote: Quote | null

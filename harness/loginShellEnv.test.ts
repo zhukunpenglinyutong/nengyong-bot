@@ -51,3 +51,13 @@ it('keeps what it read before when reading again fails', async () => {
   printing('nothing here')
   expect(await rereadLoginShellEnv()).toEqual({ PATH: '/opt/bin' })
 })
+
+it('shares a login shell between concurrent connector scans and reads a fresh one on the next scan', async () => {
+  const { rereadLoginShellEnv } = await import('./loginShellEnv')
+  printing(`${MARKER}/first${MARKER}${MARKER}`)
+  const first = rereadLoginShellEnv()
+  printing(`${MARKER}/next${MARKER}${MARKER}`)
+  const second = rereadLoginShellEnv()
+  expect(await Promise.all([first, second])).toEqual([{ PATH: '/first' }, { PATH: '/first' }])
+  expect(await rereadLoginShellEnv()).toEqual({ PATH: '/next' })
+})

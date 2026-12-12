@@ -8,7 +8,6 @@ import { type SkillReader, SkillFiles } from './SkillFiles'
 /** A skill an install card offers, and whose it would be: installed ones show their files in their SkillDialog. */
 export interface SkillFilesTarget {
   ref: Extract<SkillRef, { kind: 'offer' }>
-  name: string
   botName: string
 }
 
@@ -33,7 +32,7 @@ export function SkillFilesDialog({ target, reader, onClose }: Props) {
         </span>
         <span className="min-w-0 flex-1">
           <h2 id="skill-files-title" className="truncate text-lg font-semibold">
-            {words.title(target.name)}
+            {words.title(target.ref.name)}
           </h2>
           <p className="truncate text-sm text-muted">{words.pending(target.botName)}</p>
         </span>

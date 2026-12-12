@@ -1,10 +1,10 @@
 import type { Bot } from '../../shared/bot'
 import type { Decision } from '../../shared/decisions'
+import type { SkillOffer } from '../../shared/skill'
 import { strings } from '../../shared/strings'
 import { askTitle } from '../askLabels'
 import { BotAvatar } from '../bot/BotAvatar'
 import { DutyOfferCard } from '../chat/DutyOfferCard'
-import { useNavigation } from '../NavigationContext'
 import { SkillOfferCard } from '../skills/SkillOfferCard'
 import { useSkills } from '../skills/SkillsContext'
 import { timeLabel } from '../timeLabel'
@@ -55,27 +55,22 @@ export function AskDialog({ decision, bot, bots, accent, onAnswerDuty, onClose }
           onAnswer={onAnswerDuty && ((isAccepted, isReviewOn) => onAnswerDuty(ask.offer.offer, isAccepted, isReviewOn))}
         />
       )}
-      {ask.kind === 'skill' && <SkillCard decision={decision} bot={bot} bots={bots} />}
+      {ask.kind === 'skill' && <SkillCard offer={ask.offer} bot={bot} bots={bots} />}
     </Dialog>
   )
 }
 
 /** An install card: ticking, the files, installing. */
-function SkillCard({ decision, bot, bots }: { decision: Decision; bot: Bot; bots: Bot[] }) {
+function SkillCard({ offer, bot, bots }: { offer: SkillOffer; bot: Bot; bots: Bot[] }) {
   const { manager } = useSkills()
-  const { openSkillFiles } = useNavigation()
-  if (decision.ask.kind !== 'skill') return null
-  const { offer } = decision.ask
   const forBot = offer.botId === bot.id ? undefined : bots.find((candidate) => candidate.id === offer.botId)
-  const botName = (forBot ?? bot).name
   return (
     <div className="min-h-0 overflow-y-auto p-4">
       <SkillOfferCard
         offer={offer}
-        installed={null}
+        botName={bot.name}
         forBot={forBot}
         onAnswer={manager && ((names) => manager.answerSkillOffer(bot.id, offer.offer, names))}
-        onViewFiles={(name) => openSkillFiles({ ref: { kind: 'offer', offer: offer.offer, name }, name, botName })}
       />
     </div>
   )
