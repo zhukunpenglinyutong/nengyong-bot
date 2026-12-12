@@ -4,6 +4,7 @@ const TAU = Math.PI * 2
 const COLORS = PALETTE.filter((color) => !['ink', 'cocoa', 'slate'].includes(color.id)).map((color) => color.value)
 const RIBBON_LENGTH = 64
 const RAIN_WAVE_MS = 60
+const FRAME_MS = 16.67
 
 type Kind = 'paper' | 'ribbon' | 'dot'
 
@@ -29,6 +30,7 @@ interface Piece {
   age: number
   life: number
   trail: { x: number; y: number }[]
+  delayMs: number
 }
 
 /** One piece of work done: a burst under the island, cannons from both bottom corners, a light rain from the top. */
@@ -43,8 +45,8 @@ export function celebrate(count: number) {
 export function celebrateAll() {
   if (isCalm()) return
   confetti.cannons(160, 1.15)
-  setTimeout(() => confetti.cannons(120, 1), 550)
-  setTimeout(() => confetti.cannons(100, 1.25), 1100)
+  confetti.cannons(120, 1, 550)
+  confetti.cannons(100, 1.25, 1100)
   confetti.rain(260, 3200)
 }
 
@@ -67,7 +69,7 @@ const confetti = (() => {
   const tick = (now: number) => {
     const context = canvas?.getContext('2d')
     if (!canvas || !context) return
-    const step = Math.min((now - last) / 16.67, 3)
+    const step = Math.min((now - last) / FRAME_MS, 3)
     last = now
     const ratio = devicePixelRatio || 1
     if (canvas.width !== innerWidth * ratio) canvas.width = innerWidth * ratio
@@ -77,7 +79,7 @@ const confetti = (() => {
     pieces = pieces
       .map((piece) => move(piece, step))
       .filter((piece) => piece.age < piece.life && piece.y < innerHeight + 80)
-    for (const piece of pieces) draw(context, piece)
+    for (const piece of pieces) if (piece.delayMs <= 0) draw(context, piece)
     if (pieces.length) {
       frame = requestAnimationFrame(tick)
       return
@@ -88,31 +90,33 @@ const confetti = (() => {
   return {
     burst: (x: number, y: number, count: number) =>
       add(Array.from({ length: count }, () => pieceAt(x, y, random(0, TAU), random(8, 20)))),
-    cannons: (count: number, power: number) => {
+    cannons: (count: number, power: number, delayMs = 0) => {
       const reach = Math.max(innerHeight, 640) * 0.052 * power
       add(
-        [-1, 1].flatMap((side) =>
-          Array.from({ length: count }, () => {
-            const aim = side < 0 ? -Math.PI * 0.31 : -Math.PI * 0.69
-            const x = side < 0 ? -10 : innerWidth + 10
-            return pieceAt(x, innerHeight + 10, aim + random(-0.3, 0.3), reach * random(0.55, 1.1))
-          }),
+        after(
+          delayMs,
+          [-1, 1].flatMap((side) =>
+            Array.from({ length: count }, () => {
+              const aim = side < 0 ? -Math.PI * 0.31 : -Math.PI * 0.69
+              const x = side < 0 ? -10 : innerWidth + 10
+              return pieceAt(x, innerHeight + 10, aim + random(-0.3, 0.3), reach * random(0.55, 1.1))
+            }),
+          ),
         ),
       )
     },
     rain: (count: number, durationMs: number) => {
       const waves = Math.max(1, Math.round(durationMs / RAIN_WAVE_MS))
-      for (let wave = 0; wave < waves; wave++) {
-        setTimeout(
-          () =>
-            add(
-              Array.from({ length: Math.ceil(count / waves) }, () =>
-                pieceAt(random(0, innerWidth), random(-40, -10), Math.PI / 2 + random(-0.4, 0.4), random(1, 3.5)),
-              ),
+      add(
+        Array.from({ length: waves }, (_, wave) =>
+          after(
+            wave * RAIN_WAVE_MS,
+            Array.from({ length: Math.ceil(count / waves) }, () =>
+              pieceAt(random(0, innerWidth), random(-40, -10), Math.PI / 2 + random(-0.4, 0.4), random(1, 3.5)),
             ),
-          wave * RAIN_WAVE_MS,
-        )
-      }
+          ),
+        ).flat(),
+      )
     },
   }
 })()
@@ -146,6 +150,9 @@ function raise(canvas: HTMLCanvasElement) {
 
 const random = (low: number, high: number) => low + Math.random() * (high - low)
 
+// waits run on animation frames, not timeouts: frames stop with the window, a timeout would fire after it is gone
+const after = (delayMs: number, pieces: Piece[]) => pieces.map((piece) => ({ ...piece, delayMs }))
+
 function pieceAt(x: number, y: number, angle: number, speed: number): Piece {
   const roll = Math.random()
   const kind: Kind = roll < 0.55 ? 'paper' : roll < 0.82 ? 'ribbon' : 'dot'
@@ -173,6 +180,7 @@ function pieceAt(x: number, y: number, angle: number, speed: number): Piece {
     age: 0,
     life: random(190, 320),
     trail: [],
+    delayMs: 0,
   }
 }
 
@@ -180,6 +188,7 @@ const darker = (hex: string) =>
   `rgb(${[1, 3, 5].map((at) => Math.round(Number.parseInt(hex.slice(at, at + 2), 16) * 0.7)).join(' ')})`
 
 function move(piece: Piece, step: number): Piece {
+  if (piece.delayMs > 0) return { ...piece, delayMs: piece.delayMs - step * FRAME_MS }
   const decay = piece.drag ** step
   const vx = piece.vx * decay
   const vy = piece.vy * decay + piece.gravity * step
