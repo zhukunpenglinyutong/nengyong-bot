@@ -12,6 +12,9 @@ import { renderDemoApp } from './demo/renderDemoApp'
 import { RELEASES } from './settings/releases'
 import { dutyOf } from '../shared/duty'
 
+// confetti schedules timers that outlive the test file; once vitest tears down jsdom they throw on the missing window
+vi.mock('./ui/confetti', () => ({ celebrate: vi.fn(), celebrateAll: vi.fn() }))
+
 describe('App on the demo bridge', () => {
   it('shows the chief thread by default', async () => {
     renderDemoApp()
