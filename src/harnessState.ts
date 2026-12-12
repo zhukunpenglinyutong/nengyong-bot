@@ -10,11 +10,13 @@ export type Threads = Record<string, Thread>
 
 export interface Thread {
   entries: Entry[]
+  deletionCount?: number
   isStreaming: boolean // a reply is being streamed right now; its text is in StreamedReplies, so a token renders only its bubble
   queued: string[] // sent while a turn runs; the next turn reads them
+  answering: number[] // quoted seqs sent from this device but not yet recorded in the chat
   error?: string
   progress?: Progress // set while a turn is running
-  preview: string // the last reply, for the sidebar
+  preview?: string // the last reply, for the sidebar; undefined until read
   lastAt?: number | null // when its chat last had an entry; null: never; undefined: not read yet
   decisions?: number // asks in its chat waiting on the user, as the harness counts them; undefined until it said
   panel: PanelData
@@ -64,14 +66,14 @@ export type ThreadEvent =
   | { kind: 'previews'; previews: Record<string, Preview> }
   | { kind: 'tasks-and-routines'; byBot: Record<string, TasksAndRoutines> }
   | { kind: 'decision-counts'; counts: Record<string, number> }
-  | { kind: 'sent'; botId: string }
-  | { kind: 'deleted'; botId: string; seqs: number[] } // the harness has deleted these messages of its chat
+  | { kind: 'sent'; botId: string; quoteSeq: number | null }
+  | { kind: 'send-failed'; botId: string; quoteSeq: number | null; message: string }
 
 export const EMPTY_THREAD: Thread = {
   entries: [],
   isStreaming: false,
   queued: [],
-  preview: '',
+  answering: [],
   panel: {
     duty: dutyOf(''),
     routines: [],
@@ -91,8 +93,17 @@ export const EMPTY_THREAD: Thread = {
 export function harnessState(state: Threads, event: ThreadEvent): Threads {
   switch (event.kind) {
     case 'entry': {
-      const entries = merge(threadOf(state, event.botId).entries, [event.entry])
+      const thread = threadOf(state, event.botId)
+      const entries = merge(thread.entries, [event.entry])
       const lastAt = event.entry.at
+      if (event.entry.kind === 'user' && event.entry.quote) {
+        const { seq } = event.entry.quote
+        return patch(state, event.botId, {
+          entries,
+          lastAt,
+          answering: thread.answering.filter((each) => each !== seq),
+        })
+      }
       if (event.entry.kind !== 'bot') return patch(state, event.botId, { entries, lastAt })
       // the committed reply replaces the streamed draft in the same render, so the bubble does not blink
       return patch(state, event.botId, { entries, lastAt, isStreaming: false, preview: event.entry.text })
@@ -113,13 +124,29 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
       return progress ? patch(state, event.botId, { progress: { ...progress, activity: event.activity } }) : state
     }
     case 'error':
-      return patch(state, event.botId, { error: event.message })
-    case 'sent':
-      return patch(state, event.botId, { error: undefined })
+      return patch(state, event.botId, { error: event.message, ...(event.code === 'no-key' && { answering: [] }) })
+    case 'sent': {
+      const { answering } = threadOf(state, event.botId)
+      return patch(state, event.botId, {
+        error: undefined,
+        answering: event.quoteSeq === null ? answering : [...answering, event.quoteSeq],
+      })
+    }
+    case 'send-failed':
+      return patch(state, event.botId, {
+        error: event.message,
+        answering: threadOf(state, event.botId).answering.filter((seq) => seq !== event.quoteSeq),
+      })
     case 'deleted': {
-      const entries = threadOf(state, event.botId).entries.filter((entry) => !event.seqs.includes(entry.seq))
-      const lastReply = entries.findLast((entry) => entry.kind === 'bot')
-      return patch(state, event.botId, { entries, preview: lastReply?.kind === 'bot' ? lastReply.text : '' })
+      const deleted = new Set(event.seqs)
+      const thread = threadOf(state, event.botId)
+      return patch(state, event.botId, {
+        entries: thread.entries.filter((entry) => !deleted.has(entry.seq)),
+        deletionCount: (thread.deletionCount ?? 0) + 1,
+        preview: event.preview.reply,
+        lastAt: event.preview.lastAt,
+        decisions: event.count,
+      })
     }
     case 'unignored': {
       const entries = threadOf(state, event.botId).entries.filter(
@@ -172,7 +199,10 @@ export function harnessState(state: Threads, event: ThreadEvent): Threads {
       // a reply or an entry that arrived in the meantime is newer than the loaded preview
       return Object.entries(event.previews).reduce((next, [botId, { reply, lastAt }]) => {
         const thread = threadOf(next, botId)
-        return patch(next, botId, { preview: thread.preview || reply, lastAt: thread.lastAt ?? lastAt })
+        return patch(next, botId, {
+          preview: thread.preview ?? reply,
+          lastAt: thread.lastAt === undefined ? lastAt : thread.lastAt,
+        })
       }, state)
     case 'decision-counts':
       // a count that came with an event in the meantime is newer than the one read at start

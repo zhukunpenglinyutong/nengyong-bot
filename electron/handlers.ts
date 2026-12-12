@@ -168,13 +168,8 @@ export function createHandlers({ home, dataDir, store, emit, window, onLanguageC
       miniAppHtml(store, workspace, BotId.parse(botId), MiniAppId.parse(miniAppId), Version.parse(version)),
     history: (botId) => store.history(BotId.parse(botId)),
     searchChats: (request) => searchChatsFor(store.search, ChatSearchRequest.parse(request), store.get().roster),
-    deleteMessages: (botId, seqs) => store.deleteMessages(BotId.parse(botId), Seqs.parse(seqs)),
-    previews: () =>
-      Object.fromEntries(
-        store
-          .get()
-          .roster.map((id) => [id, { reply: store.lastReply(id) ?? '', lastAt: store.lastEntryAt(id) ?? null }]),
-      ),
+    deleteMessages: (botId, seqs) => harness.deleteMessages(BotId.parse(botId), Seqs.parse(seqs)),
+    previews: () => Object.fromEntries(store.get().roster.map((id) => [id, store.preview(id)])),
     panel: (botId): PanelData => {
       const id = BotId.parse(botId)
       return {

@@ -383,6 +383,37 @@ describe('harness turn', () => {
     expect(model.doStreamCalls).toHaveLength(2)
   })
 
+  it('publishes only the remaining preview and reopened question count after deleting replies', () => {
+    const { store, harness } = setup(null)
+    store.append('chief', { kind: 'bot', text: '原来的回复' })
+    const question = store.append('chief', {
+      kind: 'tool',
+      name: 'ask_user',
+      output: { question: '现在补一次吗？', answers: ['补', '不补'] },
+    })
+    store.append('chief', { kind: 'user', text: '不用' })
+    store.append('chief', { kind: 'bot', text: '好，那就不补了' })
+    harness.deleteMessages('chief', [3, 4])
+    expect(events).toEqual([
+      {
+        kind: 'deleted',
+        botId: 'chief',
+        seqs: [3, 4],
+        count: 1,
+        preview: { reply: '原来的回复', lastAt: question.at },
+      },
+    ])
+  })
+
+  it('refuses a stale deletion after the bot has left the roster', () => {
+    const { store, harness } = setup(null)
+    store.append('secretary', { kind: 'bot', text: '旧消息' })
+    store.syncRoster([MAIN_BOT])
+    expect(() => harness.deleteMessages('secretary', [1])).toThrow('未知的 Bot')
+    expect(store.history('secretary')).toHaveLength(1)
+    expect(events).toEqual([])
+  })
+
   it('refuses to ignore what no longer waits on the user', () => {
     const { harness } = setup(new MockLanguageModelV4({ doStream: [] }))
     expect(() => harness.ignoreAsk('chief', 9, true)).toThrow('这件事已经不等你决定了')
@@ -1139,7 +1170,8 @@ describe('background tasks', () => {
   const taskCalls = (model: MockLanguageModelV4) => model.doStreamCalls.filter((call) => isTaskCall(call.prompt))
   const chatCalls = (model: MockLanguageModelV4) => model.doStreamCalls.filter((call) => !isTaskCall(call.prompt))
   const kinds = (store: Store) => store.history('chief').map((entry) => entry.kind)
-  const reported = (store: Store) => vi.waitFor(() => expect(kinds(store).slice(-2)).toEqual(['task-result', 'bot']))
+  const reported = (store: Store) =>
+    vi.waitFor(() => expect(kinds(store).slice(-2)).toEqual(['task-result', 'bot']), { interval: 10 })
   const userText = (call: MockLanguageModelV4['doStreamCalls'][number]) =>
     JSON.stringify(call.prompt.filter((message) => message.role === 'user'))
 
@@ -1499,28 +1531,30 @@ describe('background tasks', () => {
     ])
   })
 
-  it('fails a task whose only words came before its last tool call, instead of handing them back as its conclusion', async () => {
-    const model = scriptedModel({
-      chat: [now(undefined, [startTask('改文档')]), now('开了。')],
-      task: [now('我先读取源文档。', [{ name: 'set_status', input: { text: '读文档' } }]), now()],
-    })
-    const { store, harness } = setup(model)
-    await harness.send('chief', '改一下文档')
-    await reported(store)
-    expect(store.history('chief').at(-2)).toMatchObject({
-      kind: 'task-result',
-      status: 'failed',
-      text: '任务结束了，但没有写出结论',
-    })
-  })
-
-  it('fails a task whose conclusion is only an ellipsis', async () => {
-    const model = scriptedModel({ chat: [now(undefined, [startTask('写文档')]), now('开了。')], task: [now('...')] })
-    const { store, harness } = setup(model)
-    await harness.send('chief', '写份文档')
-    await reported(store)
-    expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', status: 'failed' })
-  })
+  const noConclusion = { status: 'failed', text: '任务结束了，但没有写出结论' }
+  for (const progress of [[], ['我先读取源文档。'], ['读完了。', '正在校对第 2 页。']]) {
+    it.each([
+      { closing: undefined, expected: noConclusion },
+      { closing: '  ', expected: noConclusion },
+      { closing: '...', expected: noConclusion },
+      { closing: '已改好。', expected: { status: 'done', text: '已改好。' } },
+      { closing: '42', expected: { status: 'done', text: '42' } },
+    ])(
+      `judges the task by its final reply "$closing" regardless of earlier progress ${JSON.stringify(progress)}`,
+      async ({ closing, expected }) => {
+        const steps = progress.map((text) => now(text, [{ name: 'set_status', input: { text } }]))
+        const model = scriptedModel({
+          chat: [now(undefined, [startTask('改文档')]), now('开了。')],
+          task: [...steps, now(closing)],
+        })
+        const { store, harness } = setup(model)
+        await harness.send('chief', '改一下文档')
+        await reported(store)
+        expect(store.tasksOf('chief', 1)[0].status).toBe(expected.status)
+        expect(store.history('chief').at(-2)).toMatchObject({ kind: 'task-result', ...expected })
+      },
+    )
+  }
 
   it('fails a task the model cut off at its output limit, saying to write in parts', async () => {
     const cutOff = {

@@ -30,14 +30,19 @@ const asked = (seq: number): Entry => ({
   output: { question: `第 ${seq} 件？`, answers: ['好', '不好'] },
 })
 const decisionsOf = (onIgnore: () => Promise<boolean>) =>
-  renderHook(() => useDecisions({ botId: 'chief', entries: [asked(1), asked(2)], onReply: () => true, onIgnore }))
+  renderHook<ReturnType<typeof useDecisions>, number[]>(
+    (answering: number[]) =>
+      useDecisions({ botId: 'chief', entries: [asked(1), asked(2)], answering, onReply: () => true, onIgnore }),
+    { initialProps: [] },
+  )
 
 it('moves the island on to the next ask once the one shown is answered', () => {
-  const { result } = decisionsOf(async () => true)
+  const { result, rerender } = decisionsOf(async () => true)
   act(() => result.current.show(1))
   act(() => {
     result.current.answer(1, '好')
   })
+  rerender([1])
   expect(result.current.shown?.seq).toBe(2)
   expect(result.current.pending.map((decision) => decision.seq)).toEqual([2])
 })

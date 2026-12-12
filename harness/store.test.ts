@@ -5,6 +5,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MAIN_BOT } from '../shared/bot'
+import { pendingDecisions } from '../shared/decisions'
 import { SidebarState } from '../shared/sidebar'
 import { checkDatabase, createStore } from './store'
 import type { Task } from './types'
@@ -64,21 +65,21 @@ it('reads a stretch of a transcript by seq, tool records included', () => {
 
 it('finds the last reply of a bot, past later user and tool entries', () => {
   const store = createStore(file)
-  expect(store.lastReply('chief')).toBeUndefined()
+  expect(store.preview('chief').reply).toBe('')
   store.append('chief', { kind: 'bot', text: '旧' })
   store.append('chief', { kind: 'bot', text: '新' })
   store.append('chief', { kind: 'tool', name: 'set_status' })
   store.append('chief', { kind: 'user', text: '还在吗' })
-  expect(store.lastReply('chief')).toBe('新')
+  expect(store.preview('chief').reply).toBe('新')
 })
 
 it('finds when a chat last had an entry of any kind, past the deleted ones', () => {
   const store = createStore(file)
-  expect(store.lastEntryAt('chief')).toBeUndefined()
+  expect(store.preview('chief').lastAt).toBeNull()
   const tool = store.append('chief', { kind: 'tool', name: 'set_status' })
   store.append('chief', { kind: 'user', text: '还在吗' })
   store.deleteMessages('chief', [2])
-  expect(store.lastEntryAt('chief')).toBe(tool.at)
+  expect(store.preview('chief').lastAt).toBe(tool.at)
 })
 
 it('refuses to change the brain of a bot it does not know', () => {
@@ -342,7 +343,7 @@ it('leaves deleted messages out of the history, a stretch by seq and the last re
   store.deleteMessages('chief', [2, 4])
   expect(texts(store.history('chief'))).toEqual(['a', 'c'])
   expect(texts(store.range('chief', 1))).toEqual(['a', 'c'])
-  expect(store.lastReply('chief')).toBeUndefined()
+  expect(store.preview('chief').reply).toBe('')
 })
 
 it('keeps numbering after a deleted last message, so a new one never takes its seq', () => {
@@ -391,6 +392,31 @@ it('takes an ignore back: the ask waits again and the record is gone from every 
   store.unignoreAsk('chief', 1)
   expect(store.decisionCount('chief')).toBe(1)
   expect(store.history('chief').map((entry) => entry.kind)).toEqual(['tool'])
+})
+
+it('finds the same questions as the visible history after any subset of replies is deleted', () => {
+  const store = createStore(':memory:')
+  for (let mask = 0; mask < 16; mask++) {
+    const id = `chat-${mask}`
+    const first = store.append(id, askUser)
+    const message = store.append(id, { kind: 'bot', text: '还有一件事' })
+    const plain = store.append(id, { kind: 'user', text: '好' })
+    const second = store.append(id, askUser)
+    const replies = [first, message, second].map(({ seq }) =>
+      store.append(id, { kind: 'user', text: '补', quote: { seq, text: '引用' } }),
+    )
+    const removed = [plain, ...replies].filter((_, index) => mask & (1 << index))
+    if (removed.length)
+      store.deleteMessages(
+        id,
+        removed.map((entry) => entry.seq),
+      )
+    store.append(id, { kind: 'ask-ignored', ask: second.seq })
+    expect(store.decisions(id)).toEqual(pendingDecisions(store.history(id), Date.now()))
+    store.unignoreAsk(id, second.seq)
+    expect(store.decisions(id)).toEqual(pendingDecisions(store.history(id), Date.now()))
+  }
+  store.close()
 })
 
 it('keeps deletions across a reopen', () => {

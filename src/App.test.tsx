@@ -158,7 +158,10 @@ function fakeBridge(hasModel = true): NengyongBotBridge {
     miniAppHtml: vi.fn(async () => ''),
     history: vi.fn(async () => []),
     searchChats: vi.fn(async () => ({ groups: [], elapsedMs: 0 })),
-    deleteMessages: vi.fn(async () => {}),
+    deleteMessages: vi.fn(async (botId: string, seqs: number[]) => {
+      for (const listener of listeners)
+        listener({ kind: 'deleted', botId, seqs, count: 0, preview: { reply: '', lastAt: null } })
+    }),
     previews: vi.fn(async () => ({ repo: { reply: '明天 **10 点** 开会，见 [CEO](bot:chief)', lastAt: Date.now() } })),
     panel: vi.fn(async () => ({
       duty: dutyOf(''),
@@ -1273,6 +1276,21 @@ describe('deleting, picking and sharing messages', () => {
     await user.click(screen.getByRole('menuitem', { name: '多选' }))
     return screen.getByRole('toolbar', { name: '多选操作' })
   }
+
+  it('keeps messages deleted on another device out of a history read already in progress', async () => {
+    const history = Promise.withResolvers<Awaited<ReturnType<typeof bridge.history>>>()
+    vi.mocked(bridge.history).mockReturnValueOnce(history.promise)
+    renderApp()
+    await emit({ kind: 'deleted', botId: 'chief', seqs: [2], count: 0, preview: { reply: '', lastAt: 1 } })
+    await act(async () =>
+      history.resolve([
+        { ...stamp(1), kind: 'user', text: '保留这条' },
+        { ...stamp(2), kind: 'bot', text: '已在手机上删除' },
+      ]),
+    )
+    expect(messages().getByText('保留这条')).toBeInTheDocument()
+    expect(messages().queryByText('已在手机上删除')).not.toBeInTheDocument()
+  })
 
   it('deletes one message from its menu once confirmed, and keeps it when cancelled', async () => {
     const user = userEvent.setup()

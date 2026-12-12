@@ -12,7 +12,7 @@ const SEARCH_DEBOUNCE_MS = 120
 
 /** Drives the sidebar search state: instant bot filtering, debounced indexed chat search, recent queries, drill-down, and keyboard navigation. */
 export function useSidebarSearch() {
-  const { sidebar, select, searchChats } = useSidebar()
+  const { sidebar, thread, select, searchChats } = useSidebar()
   const { openMessage } = useNavigation()
   const [query, setQuery] = useState('')
   const [isFocused, setIsFocused] = useState(false)
@@ -21,12 +21,19 @@ export function useSidebarSearch() {
   const [recentIndex, setRecentIndex] = useState(-1)
   const [recent, setRecent] = usePersistentState('recentSearches', RecentSearches)
   const needle = query.trim()
+  const deletions =
+    needle &&
+    sidebar.bots.reduce((key, { id }) => {
+      const count = thread(id).deletionCount
+      return count ? `${key}${id}:${count},` : key
+    }, '')
 
-  const overview = useSearchRequest(needle || null, () => searchChats({ query: needle }), SEARCH_DEBOUNCE_MS)
+  const overview = useSearchRequest(needle || null, () => searchChats({ query: needle }), SEARCH_DEBOUNCE_MS, deletions)
   const detail = useSearchRequest(
     needle && detailBotId ? `${detailBotId}\0${needle}` : null,
     () => searchChats({ query: needle, botId: detailBotId ?? undefined }),
     0,
+    deletions,
   )
 
   const botsById = new Map(sidebar.bots.map((bot) => [bot.id, bot]))

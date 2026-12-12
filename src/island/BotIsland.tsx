@@ -103,7 +103,7 @@ export function BotIsland(props: Props) {
   const running = tasks.filter(isUnfinished)
   const { pending, shown, ignored } = decisions
   const looked = looking?.botId === bot.id ? pending.find(({ seq }) => seq === looking.seq) : undefined
-  const isAllSettled = settledBotId === bot.id
+  const isAllSettled = settledBotId === bot.id && pending.length === 0
   const isIgnoredLast = ignored !== undefined && pending.length === 0
   const hasAgenda = pending.length + running.length > 0
   const isStale = opened !== null && (opened.botId !== bot.id || (opened.card === 'agenda' && !hasAgenda))

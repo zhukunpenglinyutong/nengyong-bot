@@ -3,7 +3,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { type Bot, MAIN_BOT_ID, type NewBot } from '../shared/bot'
-import { Entry } from '../shared/bridge'
+import { Entry, type Preview } from '../shared/bridge'
 import { pendingDecisions } from '../shared/decisions'
 import { dutyOf } from '../shared/duty'
 import { strings } from '../shared/strings'
@@ -95,10 +95,6 @@ const MIGRATIONS = [
 const NOT_DELETED =
   'not exists (select 1 from deleted where deleted.transcript_id = entries.transcript_id and deleted.seq = entries.seq)'
 
-// the seqs of the questions (ask_user records) in the transcript of the row being read
-const QUESTION_SEQS =
-  "select asked.seq from entries as asked where asked.transcript_id = entries.transcript_id and case when json_valid(asked.data) then json_extract(asked.data, '$.kind') = 'tool' and json_extract(asked.data, '$.name') = 'ask_user' end"
-
 const UNFINISHED_FIRST =
   "case when json_valid(data) then json_extract(data, '$.status') in ('waiting', 'running') end desc, case when json_valid(data) then json_extract(data, '$.createdAt') end desc"
 
@@ -147,10 +143,12 @@ export function createStore(file: string) {
   const readLastReply = db.prepare(
     `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'bot' end order by seq desc limit 1`,
   )
-  // what tells which asks still wait on the user: the asks, the answers to cards, the ignores, the user's replies to a
-  // question, and the user's last message that replies to nothing
   const readDecisionEntries = db.prepare(
-    `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') in ('duty-answer', 'skill-answer', 'ask-ignored') or (json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote.seq') in (${QUESTION_SEQS})) or (json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') in ('install_skill', 'propose_duty', 'ask_user')) end order by seq`,
+    `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then
+       json_extract(data, '$.kind') in ('duty-answer', 'skill-answer', 'ask-ignored')
+       or (json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote.seq') is not null)
+       or (json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') in ('install_skill', 'propose_duty', 'ask_user'))
+     end order by seq`,
   )
   const readLastPlainUserEntry = db.prepare(
     `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote') is null end order by seq desc limit 1`,
@@ -271,14 +269,10 @@ export function createStore(file: string) {
     /** Entries `from`..`to` by seq (to the end by default), tool records included. */
     range: (transcriptId: string, from: number, to = Number.MAX_SAFE_INTEGER) =>
       parseRows(Entry, readRange.all(transcriptId, from, to)),
-    lastReply(transcriptId: string): string | undefined {
+    preview(transcriptId: string): Preview {
       const [entry] = parseRows(Entry, readLastReply.all(transcriptId))
-      return entry?.kind === 'bot' ? entry.text : undefined
-    },
-    /** When a chat last had an entry of any kind: a sleeping bot is one whose chat has been quiet for days. */
-    lastEntryAt(transcriptId: string): number | undefined {
       const at = readLastEntryAt.get(transcriptId)?.at
-      return typeof at === 'number' ? at : undefined
+      return { reply: entry?.kind === 'bot' ? entry.text : '', lastAt: typeof at === 'number' ? at : null }
     },
     toolEntries: (botId: string, name: string) => parseRows(Entry, readToolEntries.all(botId, botId, name)),
     /** Each file a bot's tasks wrote or edited, or the user saved in its library, and when: oldest first. */

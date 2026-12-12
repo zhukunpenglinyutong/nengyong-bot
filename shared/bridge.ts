@@ -215,6 +215,7 @@ export type Activity = { kind: 'thinking' } | { kind: 'typing' } | { kind: 'tool
 
 export type HarnessEvent =
   | { kind: 'entry'; botId: string; entry: Entry }
+  | { kind: 'deleted'; botId: string; seqs: number[]; count: number; preview: Preview }
   | { kind: 'streaming'; botId: string; text: string } // the message being streamed right now ('' clears it)
   | { kind: 'busy'; botId: string; busy: boolean; runId: string } // runId: the turn starting or ending, which stopReply names
   | { kind: 'queued'; botId: string; texts: string[] } // user messages waiting for the running turn to end; [] once read

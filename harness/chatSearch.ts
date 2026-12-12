@@ -52,7 +52,6 @@ interface ChatSearch {
   groups: (options: ChatSearchOptions) => ChatSearchGroupRow[]
 }
 
-/** Indexed search over `chat_text` + `chat_text_fts`: FTS5 trigram when all terms are ≥3 chars, LIKE otherwise. */
 export function createChatSearch(db: DatabaseSync): ChatSearch {
   return {
     hits(options) {
@@ -137,16 +136,19 @@ function buildFilter({ query, kinds, transcriptIds }: ChatSearchOptions) {
   if (tokens.length === 0 || kinds.length === 0) return null
   if (transcriptIds !== undefined && transcriptIds.length === 0) return null
 
-  const useFts = tokens.every((token) => [...token].length >= TRIGRAM_MIN_CHARS)
+  const indexed = tokens.filter((token) => !token.includes('\0') && [...token].length >= TRIGRAM_MIN_CHARS)
   const params: SQLInputValue[] = []
   const conditions: string[] = []
   let from = 'chat_text c'
 
-  if (useFts) {
+  if (indexed.length > 0) {
     from = 'chat_text_fts f join chat_text c on c.id = f.rowid'
     conditions.push('chat_text_fts match ?')
-    params.push(tokens.map(ftsTerm).join(' '))
-  } else {
+    params.push(indexed.map(ftsTerm).join(' '))
+  }
+
+  // LIKE folds only ASCII case, so mixed queries must recheck even the terms matched by FTS5.
+  if (indexed.length < tokens.length) {
     for (const token of tokens) {
       conditions.push("c.text like ? escape '\\'")
       params.push(`%${escapeLike(token)}%`)

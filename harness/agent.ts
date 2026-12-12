@@ -370,6 +370,11 @@ export function createHarness(options: HarnessOptions) {
       void wake(botId)
     },
     setDutyReview: (botId: string, isOn: boolean) => setReview(store, emit, botId, isOn),
+    deleteMessages(botId: string, seqs: number[]) {
+      if (!store.get().roster.includes(botId)) throw new Error(strings().harness.unknownBot(botId))
+      store.deleteMessages(botId, seqs)
+      emit({ kind: 'deleted', botId, seqs, count: store.decisionCount(botId), preview: store.preview(botId) })
+    },
     /**
      * The user lets an ask in this bot's chat go without answering it: it stops waiting, and the bot reads that at its
      * next turn, it is not woken for it. isIgnored false takes that back.

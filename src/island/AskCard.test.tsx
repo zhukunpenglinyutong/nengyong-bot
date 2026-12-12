@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from '@testing-library/react'
+import { act, cleanup, screen, within } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { renderDemoApp } from '../demo/renderDemoApp'
 
@@ -35,6 +35,25 @@ it('answers a question with one click on the island, sent as a reply quoting it'
   expect(await within(messages).findByText('你选了「订下午 2 点那班」')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '先不订' })).not.toBeInTheDocument()
   expect(tail()).toBeNull()
+})
+
+it.each(['typed', 'picked'])('restores the question and sidebar count when the %s answer is deleted', async (how) => {
+  const { user, bridge, travel, messages, tail } = await openTravelChat()
+  if (how === 'typed') {
+    await user.type(screen.getByRole('textbox', { name: /说点什么/ }), '先不订{enter}')
+  } else {
+    await user.click(tail() ?? document.body)
+    await user.click(screen.getByRole('button', { name: '先不订' }))
+  }
+  await within(messages).findByText(/收到，已记录/, undefined, { timeout: 3000 })
+  expect(tail()).toBeNull()
+  expect(within(travel).queryByText('等你决定 · 1 件')).not.toBeInTheDocument()
+  const answer = (await bridge.history('travel')).findLast((entry) => entry.kind === 'user')
+  if (!answer) throw new Error('Missing reply')
+  await act(() => bridge.deleteMessages('travel', [answer.seq]))
+  expect(within(messages).getByRole('button', { name: QUESTION })).toBeInTheDocument()
+  expect(tail()).toBeInTheDocument()
+  expect(within(travel).getByText('等你决定 · 1 件')).toBeInTheDocument()
 })
 
 it('opens the island on an ask from its line in the chat, and folds it away with Escape', async () => {

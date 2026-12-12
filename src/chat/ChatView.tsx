@@ -126,6 +126,7 @@ export function ChatView({
   const decisions = useDecisions({
     botId: bot.id,
     entries: thread.entries,
+    answering: thread.answering,
     onReply: (text, quoteSeq) => {
       if (!onSend(text, [], quoteSeq)) return false
       scroll.stick()

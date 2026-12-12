@@ -167,11 +167,12 @@ it('streams a device only the events meant for devices', async () => {
       })
       server.broadcast({ kind: 'open-settings' })
       server.broadcast({ kind: 'pairing', request: null })
+      server.broadcast({ kind: 'deleted', botId: 'chief', seqs: [2], count: 1, preview: { reply: '好', lastAt: 0 } })
       server.broadcast({ kind: 'entry', botId: 'chief', entry: { kind: 'bot', seq: 1, at: 0, text: '好' } })
     })
   })
   const kinds = [...received.matchAll(/^data: (.+)$/gm)].map((match) => JSON.parse(match[1]).kind)
-  expect(kinds).toEqual(['entry'])
+  expect(kinds).toEqual(['deleted', 'entry'])
 })
 
 it('shows a device as online while its stream is open', async () => {

@@ -53,6 +53,41 @@ it('falls back to LIKE for short terms and requires all whitespace-separated ter
   store.close()
 })
 
+it('keeps mixed-length searches equivalent to matching every term literally with SQLite LIKE', () => {
+  const store = createStore(file)
+  const messages = [
+    '发版计划 周报 GitHub PR',
+    '发版计划 github',
+    '周报 github pr',
+    '周报 Café "foo" 100% a_b a\\b',
+    '周报 CAFÉ foo 1000 axb',
+    '周报 GitHub 发版计划',
+  ]
+  for (const text of messages) store.append('chief', { kind: 'user', text })
+  store.deleteMessages('chief', [messages.length])
+
+  for (const { query, expected } of [
+    { query: '发版计划 周报', expected: [1] },
+    { query: 'pr GITHUB', expected: [3, 1] },
+    { query: '发版计划 周报 github', expected: [1] },
+    { query: '周报 café', expected: [4] },
+    { query: '周报 "foo" 100% a_b a\\b', expected: [4] },
+    { query: 'foo % _ \\', expected: [4] },
+    { query: '周报 pr\0suffix', expected: [3, 1] },
+  ]) {
+    const options = { query, kinds: SIDEBAR_SEARCH_KINDS, limit: 10 }
+    const { rows } = store.search.hits(options)
+    expect(
+      rows.map((row) => row.seq),
+      query,
+    ).toEqual(expected)
+    expect(store.search.groups(options), query).toMatchObject([
+      { count: expected.length, latest: { seq: expected[0] } },
+    ])
+  }
+  store.close()
+})
+
 it('treats quotes, wildcards, operators, and parentheses as literal characters without throwing', () => {
   const store = createStore(file)
   store.append('chief', { kind: 'user', text: '引号 "foo" 和星号 *star* 与 (括号) AND 逻辑' })

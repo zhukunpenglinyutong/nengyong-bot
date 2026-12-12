@@ -27,7 +27,7 @@ function renderSidebar(searchChats: (request: ChatSearchRequest) => Promise<Chat
     openMiniApp: vi.fn(),
     openTask: vi.fn(),
   }
-  render(
+  const sidebar = (deletionCount: number) => (
     <NavigationContext value={navigation}>
       <Sidebar
         activeId="chief"
@@ -35,7 +35,7 @@ function renderSidebar(searchChats: (request: ChatSearchRequest) => Promise<Chat
         width={288}
         isMac
         sidebar={DEMO_SIDEBAR}
-        thread={() => EMPTY_THREAD}
+        thread={(botId) => (botId === 'chief' ? { ...EMPTY_THREAD, deletionCount } : EMPTY_THREAD)}
         onSidebarChange={() => {}}
         onSelect={openBot}
         onToggle={() => {}}
@@ -44,15 +44,71 @@ function renderSidebar(searchChats: (request: ChatSearchRequest) => Promise<Chat
         onSettings={() => {}}
         onSearchChats={searchChats}
       />
-    </NavigationContext>,
+    </NavigationContext>
   )
+  const { rerender } = render(sidebar(0))
   return {
+    afterDeletion: () => rerender(sidebar(1)),
     user: userEvent.setup(),
     search: screen.getByRole('searchbox', { name: '搜索 Bot 和聊天记录' }),
     openBot,
     openMessage,
   }
 }
+
+function resultsFor(...texts: string[]): ChatSearchResult {
+  const botId = 'chief'
+  const hits = texts.map((text, index) => ({
+    botId,
+    seq: index + 1,
+    at: Date.now(),
+    kind: 'user' as const,
+    snippet: [{ text, marked: true }],
+  }))
+  return { elapsedMs: 1, groups: [{ botId, count: hits.length, latestAt: Date.now(), hits }] }
+}
+
+it('keeps snippets while typing but removes them immediately on deletion even if the refresh fails', async () => {
+  const searchChats = vi
+    .fn<(request: ChatSearchRequest) => Promise<ChatSearchResult>>()
+    .mockResolvedValueOnce(resultsFor('账单明细'))
+    .mockRejectedValue(new Error('索引不可用'))
+  const { user, search, afterDeletion } = renderSidebar(searchChats)
+  await user.type(search, '账')
+  expect(await screen.findByText('账单明细')).toBeInTheDocument()
+  await user.type(search, '单')
+  expect(screen.getByText('账单明细')).toBeInTheDocument()
+
+  afterDeletion()
+  expect(screen.queryByText('账单明细')).not.toBeInTheDocument()
+  expect(await screen.findByRole('alert')).toHaveTextContent('索引不可用')
+  expect(screen.queryByText('账单明细')).not.toBeInTheDocument()
+  expect(searchChats).toHaveBeenLastCalledWith({ query: '账单' })
+})
+
+it('refreshes both the open chat hits and the overview for the same query after deletion', async () => {
+  const refresh = Promise.withResolvers<ChatSearchResult>()
+  const before = resultsFor('账单汇总', '账单明细')
+  const searchChats = vi
+    .fn<(request: ChatSearchRequest) => Promise<ChatSearchResult>>()
+    .mockResolvedValueOnce(before)
+    .mockResolvedValueOnce(before)
+    .mockReturnValue(refresh.promise)
+  const { user, search, afterDeletion } = renderSidebar(searchChats)
+  await user.type(search, '账单')
+  await user.click(await screen.findByRole('button', { name: /2 条相关聊天记录/ }))
+  expect(await screen.findByText('账单明细')).toBeInTheDocument()
+
+  afterDeletion()
+  expect(screen.queryByText('账单明细')).not.toBeInTheDocument()
+  expect(screen.queryByText('2 条')).not.toBeInTheDocument()
+  refresh.resolve(resultsFor('账单汇总'))
+  expect(await screen.findByText('1 条')).toBeInTheDocument()
+  expect(screen.getByText('账单汇总')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '返回搜索结果' }))
+  expect(await screen.findByText('账单汇总')).toBeInTheDocument()
+  expect(search).toHaveValue('账单')
+})
 
 it('shows both Bots and Chats sections, drills into multi-hit bots, and opens the picked message', async () => {
   const searchChats = vi.fn(async (request: ChatSearchRequest): Promise<ChatSearchResult> => {

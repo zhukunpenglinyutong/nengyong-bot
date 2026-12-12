@@ -91,6 +91,11 @@ it('lists the asks oldest first whatever order the entries come in', () => {
   expect(seqs([question(5), dutyCard(2, 'd1'), installCard(3, 'k1')])).toEqual([2, 3, 5])
 })
 
+it('keeps the question after the last plain message even in a very long conversation', () => {
+  const messages = Array.from({ length: 150_000 }, (_, index) => user(index + 2))
+  expect(seqs([question(1), ...messages, question(150_002)])).toEqual([150_002])
+})
+
 it('ignores tool records that are not asks, and asks whose output does not parse', () => {
   expect(seqs([tool(1, 'remember', { saved: 'u1' }), tool(2, 'ask_user', { error: '参数不对' })])).toEqual([])
 })
