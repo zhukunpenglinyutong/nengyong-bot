@@ -1,5 +1,13 @@
 import { motion, type PanInfo, PresenceContext, useDragControls } from 'motion/react'
-import { createContext, type KeyboardEvent, type ReactNode, useContext, useEffect, useRef } from 'react'
+import {
+  createContext,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { EASE_SHARP } from './motion'
 import { strings } from '../../shared/strings'
@@ -37,6 +45,7 @@ const EnclosingPresenceId = createContext<string | null>(null)
  */
 export function Dialog({ labelledBy, onClose, className, sheet, onKeyDown, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
+  const pressedBackdrop = useRef(false)
   const dragControls = useDragControls()
   const presence = useContext(PresenceContext)
   const enclosingPresenceId = useContext(EnclosingPresenceId)
@@ -90,7 +99,15 @@ export function Dialog({ labelledBy, onClose, className, sheet, onKeyDown, child
           event.stopPropagation()
           onClose()
         }}
-        onClick={(e) => e.target === e.currentTarget && onClose()} // only the backdrop is the dialog element itself
+        // a drag starting inside and ending on the backdrop fires click on <dialog>, so both must land on the backdrop
+        onPointerDown={(event) => {
+          pressedBackdrop.current = event.button === 0 && isOnBackdrop(event)
+        }}
+        onClick={(event) => {
+          const startedOnBackdrop = pressedBackdrop.current
+          pressedBackdrop.current = false
+          if (startedOnBackdrop && isOnBackdrop(event)) onClose()
+        }}
         className={`m-auto text-ink shadow-modal data-sheet:origin-top backdrop:bg-black/25 backdrop:transition-opacity backdrop:duration-200 backdrop:ease-sharp starting:backdrop:opacity-0 data-closing:backdrop:opacity-0 ${className}`}
       >
         {sheet && (
@@ -106,5 +123,14 @@ export function Dialog({ labelledBy, onClose, className, sheet, onKeyDown, child
       </motion.dialog>
     </EnclosingPresenceId>,
     document.body,
+  )
+}
+
+function isOnBackdrop(event: MouseEvent<HTMLDialogElement>): boolean {
+  if (event.target !== event.currentTarget) return false
+  const rect = event.currentTarget.getBoundingClientRect()
+  if (rect.width === 0 && rect.height === 0) return true // jsdom has no layout
+  return (
+    event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom
   )
 }
