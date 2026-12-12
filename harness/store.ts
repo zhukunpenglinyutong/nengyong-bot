@@ -3,12 +3,14 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { type Bot, MAIN_BOT_ID, type NewBot } from '../shared/bot'
-import { Entry } from '../shared/bridge'
-import { pendingDecisions } from '../shared/decisions'
+import { Entry, type Preview, TaskResult } from '../shared/bridge'
+import { chatOffer, pendingDecisions } from '../shared/decisions'
 import { dutyOf } from '../shared/duty'
 import { strings } from '../shared/strings'
 import { SidebarState } from '../shared/sidebar'
 import { TaskProcess } from '../shared/taskProcess'
+import { checkVersion, migrate } from './migrations'
+import { createChatSearch } from './chatSearch'
 import { type BotBrain, type EntryInput, HarnessState, Task, type UsageCall, UsageRun } from './types'
 
 // The manager starts with a fixed duty as the main bot; every other bot is shaped by its name and the user.
@@ -16,37 +18,11 @@ const defaultPurpose = (id: string) => (id === MAIN_BOT_ID ? strings().harness.s
 
 const EMPTY: HarnessState = { userFacts: [], bots: {}, roster: [], pending: [], onboardedAt: null }
 
-// Applied in order on open; a database's `user_version` is how many of them it has seen. Append only, never edit.
-// A new kind of stored JSON gets one too, even an empty one: older builds then refuse the file instead of dropping what
-// they cannot parse.
-const MIGRATIONS = [
-  `create table entries (bot_id text not null, seq integer not null, data text not null, primary key (bot_id, seq)) strict;
-   create table kv (key text primary key, value text not null) strict;`,
-  `alter table entries rename column bot_id to transcript_id;
-   create table tasks (id text primary key, bot_id text not null, data text not null) strict;
-   create index tasks_by_bot on tasks (bot_id);`,
-  'select 1; -- entries of kind task-result',
-  'select 1; -- bot flows, and the flow a task or routine follows',
-  `create table usage (at integer not null, run_id text not null, transcript_id text not null, bot_id text not null,
-     model text not null, input integer not null, cached integer not null, output integer not null) strict;
-   create index usage_by_time on usage (at);`,
-  'create table deleted (transcript_id text not null, seq integer not null, primary key (transcript_id, seq)) strict;',
-  'select 1; -- bot mini apps, and the mini app a task changes',
-  'select 1; -- bot skills, and entries of kind skill-answer',
-  'select 1; -- bot duties, and entries of kind duty-answer',
-  'create table task_processes (task_id text primary key, data text not null) strict;',
-]
-
 // entries stay as written; a message the user deleted is listed in `deleted` and every read of messages skips it
 const NOT_DELETED =
   'not exists (select 1 from deleted where deleted.transcript_id = entries.transcript_id and deleted.seq = entries.seq)'
 
-// the seqs of the questions (ask_user records) in the transcript of the row being read
-const QUESTION_SEQS =
-  "select asked.seq from entries as asked where asked.transcript_id = entries.transcript_id and case when json_valid(asked.data) then json_extract(asked.data, '$.kind') = 'tool' and json_extract(asked.data, '$.name') = 'ask_user' end"
-
-const UNFINISHED_FIRST =
-  "case when json_valid(data) then json_extract(data, '$.status') in ('waiting', 'running') end desc, case when json_valid(data) then json_extract(data, '$.createdAt') end desc"
+const UNFINISHED_FIRST = 'unfinished desc, created_at desc'
 
 const newBrain = (id: string, name: string): BotBrain => ({
   id,
@@ -93,10 +69,8 @@ export function createStore(file: string) {
   const readLastReply = db.prepare(
     `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'bot' end order by seq desc limit 1`,
   )
-  // what tells which asks still wait on the user: the asks, the answers to cards, the ignores, the user's replies to a
-  // question, and the user's last message that replies to nothing
   const readDecisionEntries = db.prepare(
-    `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') in ('duty-answer', 'skill-answer', 'ask-ignored') or (json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote.seq') in (${QUESTION_SEQS})) or (json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') in ('install_skill', 'propose_duty', 'ask_user')) end order by seq`,
+    `select data from entries where transcript_id = ? and decision_input = 1 and ${NOT_DELETED} order by seq`,
   )
   const readLastPlainUserEntry = db.prepare(
     `select data from entries where transcript_id = ? and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') = 'user' and json_extract(data, '$.quote') is null end order by seq desc limit 1`,
@@ -107,6 +81,12 @@ export function createStore(file: string) {
   const readToolEntries = db.prepare(
     "select data from entries where (transcript_id = ? or transcript_id in (select id from tasks where bot_id = ?)) and case when json_valid(data) then json_extract(data, '$.kind') = 'tool' and json_extract(data, '$.name') = ? end order by json_extract(data, '$.at'), seq",
   )
+  const readSkillUsage = db.prepare(
+    `select used_skill as skill, count(*) as uses, max(json_extract(entries.data, '$.at')) as lastUsedAt
+     from entries left join tasks on tasks.id = entries.transcript_id
+     where used_skill is not null and coalesce(tasks.bot_id, entries.transcript_id) in (select value from json_each(?))
+     group by used_skill`,
+  )
   const readLibraryWrites = db.prepare(
     `select ${CHANGED_FILE} as file, json_extract(data, '$.at') as at from entries where ${OF_BOT} and case when json_valid(data) then ${LIBRARY_CHANGE} end order by at, seq`,
   )
@@ -116,21 +96,32 @@ export function createStore(file: string) {
   const readRange = db.prepare(
     `select data from entries where transcript_id = ? and seq between ? and ? and ${NOT_DELETED} order by seq`,
   )
+  const readSeqs = db.prepare(
+    `select seq from entries where transcript_id = ? and seq > ? and ${NOT_DELETED} order by seq`,
+  )
+  const readDeleted = db.prepare('select 1 from deleted where transcript_id = ? and seq = ?')
   const countMessages = db.prepare(
     `select count(*) as count from entries where transcript_id = ? and seq in (select value from json_each(?)) and ${NOT_DELETED} and case when json_valid(data) then json_extract(data, '$.kind') in ('user', 'bot') end`,
   )
   const insertDeleted = db.prepare('insert into deleted (transcript_id, seq) select ?, value from json_each(?)')
+  const countDeleted = db.prepare('select count(*) as count from deleted where transcript_id = ? and seq <= ?')
+  const deletedThrough = (id: string, seq: number) => Number(countDeleted.get(id, seq)?.count)
   const nextSeq = db.prepare('select coalesce(max(seq), 0) + 1 as seq from entries where transcript_id = ?')
   const insertEntry = db.prepare('insert into entries (transcript_id, seq, data) values (?, ?, ?)')
-  const writeTask = db.prepare('insert or replace into tasks (id, bot_id, data) values (?, ?, ?)')
+  const writeTask = db.prepare('insert or replace into tasks (id, bot_id, data, pending_result) values (?, ?, ?, ?)')
+  const readPendingResults = db.prepare(
+    'select pending_result as data from tasks where pending_result is not null order by rowid',
+  )
+  const delivered = db.prepare('update tasks set pending_result = null where id = ?')
+  const discardResults = db.prepare(
+    'update tasks set pending_result = null where requested_by = ? and pending_result is not null',
+  )
   const readTask = db.prepare('select data from tasks where id = ?')
   const readTasksOf = db.prepare(`select data from tasks where bot_id = ? order by ${UNFINISHED_FIRST} limit ?`)
   const readTasksRequestedBy = db.prepare(
-    `select data from tasks where case when json_valid(data) then json_extract(data, '$.requestedBy') = ? end order by ${UNFINISHED_FIRST} limit ?`,
+    `select data from tasks where requested_by = ? order by ${UNFINISHED_FIRST} limit ?`,
   )
-  const readUnfinishedTasks = db.prepare(
-    "select data from tasks where case when json_valid(data) then json_extract(data, '$.status') in ('waiting', 'running') end",
-  )
+  const readUnfinishedTasks = db.prepare('select data from tasks where unfinished = 1 order by rowid')
   const insertUsage = db.prepare(
     'insert into usage (at, run_id, transcript_id, bot_id, model, input, cached, output) values (?, ?, ?, ?, ?, ?, ?, ?)',
   )
@@ -154,6 +145,11 @@ export function createStore(file: string) {
 
   const value = (key: string) => readValue.get(key)?.value
   let state: HarnessState = load()
+  const emptySummary = { summary: '', summarizedUpTo: 0, summarizedDeletions: 0 }
+  for (const [id, bot] of Object.entries(state.bots)) {
+    if (bot.summarizedUpTo && deletedThrough(id, bot.summarizedUpTo) !== (bot.summarizedDeletions ?? 0))
+      updateBot(id, emptySummary)
+  }
 
   function load(): HarnessState {
     const stored = value('state')
@@ -172,6 +168,34 @@ export function createStore(file: string) {
   function save(next: HarnessState) {
     writeValue.run('state', JSON.stringify(next))
     state = next
+  }
+
+  function transaction<T>(write: () => T): T {
+    const previous = state
+    db.exec('begin')
+    try {
+      const result = write()
+      db.exec('commit')
+      return result
+    } catch (error) {
+      state = previous
+      if (db.isTransaction) db.exec('rollback')
+      throw error
+    }
+  }
+
+  function updateBot(botId: string, patch: Partial<BotBrain>) {
+    const bot = state.bots[botId]
+    if (!bot) throw new Error(strings().harness.unknownBot(botId))
+    save({ ...state, bots: { ...state.bots, [botId]: { ...bot, ...patch } } })
+  }
+
+  function hide(transcriptId: string, seqs: number[]) {
+    const through = state.bots[transcriptId]?.summarizedUpTo ?? 0
+    transaction(() => {
+      insertDeleted.run(transcriptId, JSON.stringify(seqs))
+      if (seqs.some((seq) => seq <= through)) updateBot(transcriptId, emptySummary)
+    })
   }
 
   function syncRoster(bots: Pick<Bot, 'id' | 'name'>[]): NewBot[] {
@@ -195,37 +219,36 @@ export function createStore(file: string) {
     }
   }
 
+  const decisionEntries = (botId: string) => parseRows(Entry, readDecisionEntries.all(botId))
+
   function decisionsOf(botId: string) {
-    const entries = [
-      ...parseRows(Entry, readDecisionEntries.all(botId)),
-      ...parseRows(Entry, readLastPlainUserEntry.all(botId)),
-    ]
+    const entries = [...decisionEntries(botId), ...parseRows(Entry, readLastPlainUserEntry.all(botId))]
     return pendingDecisions(entries, Date.now())
   }
 
   return {
     get: () => state,
     update: (fn: (s: HarnessState) => HarnessState) => save(fn(state)),
-    updateBot(botId: string, patch: Partial<BotBrain>) {
-      const bot = state.bots[botId]
-      if (!bot) throw new Error(strings().harness.unknownBot(botId))
-      save({ ...state, bots: { ...state.bots, [botId]: { ...bot, ...patch } } })
-    },
+    updateBot,
+    deletedThrough,
+    wasDeleted: (id: string, seq: number) => Boolean(readDeleted.get(id, seq)),
+    seqsAfter: (id: string, after: number) => readSeqs.all(id, after).map((row) => Number(row.seq)),
     /** The transcript without the tool audit trail: filtered in SQL, so tool outputs are never loaded. */
     history: (transcriptId: string) => parseRows(Entry, readHistory.all(transcriptId)),
+    search: createChatSearch(db),
     /** Entries `from`..`to` by seq (to the end by default), tool records included. */
     range: (transcriptId: string, from: number, to = Number.MAX_SAFE_INTEGER) =>
       parseRows(Entry, readRange.all(transcriptId, from, to)),
-    lastReply(transcriptId: string): string | undefined {
+    preview(transcriptId: string): Preview {
       const [entry] = parseRows(Entry, readLastReply.all(transcriptId))
-      return entry?.kind === 'bot' ? entry.text : undefined
-    },
-    /** When a chat last had an entry of any kind: a sleeping bot is one whose chat has been quiet for days. */
-    lastEntryAt(transcriptId: string): number | undefined {
       const at = readLastEntryAt.get(transcriptId)?.at
-      return typeof at === 'number' ? at : undefined
+      return { reply: entry?.kind === 'bot' ? entry.text : '', lastAt: typeof at === 'number' ? at : null }
     },
     toolEntries: (botId: string, name: string) => parseRows(Entry, readToolEntries.all(botId, botId, name)),
+    skillUsage(botIds: string[]) {
+      const rows = SkillUsage.array().parse(readSkillUsage.all(JSON.stringify(botIds)))
+      return new Map(rows.map(({ skill, ...usage }) => [skill, usage]))
+    },
     /** Each file a bot's tasks wrote or edited, or the user saved in its library, and when: oldest first. */
     libraryWrites: (botId: string) =>
       readLibraryWrites.all(botId, botId).flatMap((row) => {
@@ -239,15 +262,22 @@ export function createStore(file: string) {
         .flatMap((row) => parseRows(Entry, [row]).map((entry) => ({ transcriptId: String(row.transcript_id), entry }))),
     /** The asks in a chat still waiting on the user, read from only the entries that tell. */
     decisions: decisionsOf,
+    chatOffer: (botId: string, offerId: string) => chatOffer(decisionEntries(botId), offerId, Date.now()),
     decisionCount: (botId: string) => decisionsOf(botId).length,
     /** Takes back the user ignoring the ask at askSeq: the records saying so are hidden from every read, so it waits again. */
     unignoreAsk(transcriptId: string, askSeq: number) {
       const seqs = readIgnores.all(transcriptId, askSeq).map((row) => Number(row.seq))
-      insertDeleted.run(transcriptId, JSON.stringify(seqs))
+      hide(transcriptId, seqs)
     },
     append(transcriptId: string, input: EntryInput): Entry {
       const entry: Entry = { ...input, seq: Number(nextSeq.get(transcriptId)?.seq), at: Date.now() }
-      insertEntry.run(transcriptId, entry.seq, JSON.stringify(entry))
+      const insert = () => insertEntry.run(transcriptId, entry.seq, JSON.stringify(entry))
+      if (input.kind === 'task-result') {
+        transaction(() => {
+          insert()
+          delivered.run(input.taskId)
+        })
+      } else insert()
       return entry
     },
     /** Hides user and bot messages of a chat from every read; the entries themselves are kept as written. */
@@ -256,11 +286,12 @@ export function createStore(file: string) {
       const list = JSON.stringify(unique)
       if (Number(countMessages.get(transcriptId, list)?.count) !== unique.length)
         throw new Error(strings().harness.store.chatOnly)
-      insertDeleted.run(transcriptId, list)
+      hide(transcriptId, unique)
     },
-    saveTask(task: Task) {
-      writeTask.run(task.id, task.botId, JSON.stringify(task))
+    saveTask(task: Task, result?: TaskResult) {
+      writeTask.run(task.id, task.botId, JSON.stringify(task), result ? JSON.stringify(result) : null)
     },
+    pendingResults: () => parseRows(TaskResult, readPendingResults.all()),
     task(id: string): Task | undefined {
       const [task] = parseRows(Task, readTask.all(id))
       return task
@@ -304,37 +335,36 @@ export function createStore(file: string) {
     sidebar: readSidebar,
     /** Saves the sidebar and syncs the roster with its bots; returns what `syncRoster` returns. */
     saveSidebar(sidebar: SidebarState): NewBot[] {
-      writeValue.run('sidebar', JSON.stringify(sidebar))
-      return syncRoster(sidebar.bots)
+      return transaction(() => {
+        writeValue.run('sidebar', JSON.stringify(sidebar))
+        return syncRoster(sidebar.bots)
+      })
     },
     /** Deletes a bot's brain, its chats and tasks with what became of them, its usage, and its place in the recycle bin. */
-    deleteBot(botId: string) {
+    deleteBot(botId: string, removeFiles?: () => void) {
       if (!state.bots[botId]) throw new Error(strings().harness.unknownBot(botId))
-      db.exec('begin')
-      try {
+      transaction(() => {
         deleteDeleted.run(botId, botId)
         deleteEntries.run(botId, botId)
         deleteProcesses.run(botId)
         deleteTasks.run(botId)
+        discardResults.run(botId)
         deleteUsage.run(botId)
-        db.exec('commit')
-      } catch (error) {
-        db.exec('rollback')
-        throw error
-      }
-      const bots = Object.fromEntries(Object.entries(state.bots).filter(([id]) => id !== botId))
-      save({
-        ...state,
-        bots,
-        roster: state.roster.filter((id) => id !== botId),
-        pending: state.pending.filter((bot) => bot.id !== botId),
+        const bots = Object.fromEntries(Object.entries(state.bots).filter(([id]) => id !== botId))
+        save({
+          ...state,
+          bots,
+          roster: state.roster.filter((id) => id !== botId),
+          pending: state.pending.filter((bot) => bot.id !== botId),
+        })
+        const sidebar = readSidebar()
+        if (sidebar?.dismissed.some(({ bot }) => bot.id === botId))
+          writeValue.run(
+            'sidebar',
+            JSON.stringify({ ...sidebar, dismissed: sidebar.dismissed.filter(({ bot }) => bot.id !== botId) }),
+          )
+        removeFiles?.()
       })
-      const sidebar = readSidebar()
-      if (sidebar?.dismissed.some(({ bot }) => bot.id === botId))
-        writeValue.run(
-          'sidebar',
-          JSON.stringify({ ...sidebar, dismissed: sidebar.dismissed.filter(({ bot }) => bot.id !== botId) }),
-        )
     },
     /** A consistent copy into a new file, safe while the app keeps writing. */
     backupTo(target: string) {
@@ -345,6 +375,8 @@ export function createStore(file: string) {
 }
 
 export type Store = ReturnType<typeof createStore>
+
+const SkillUsage = z.object({ skill: z.string(), uses: z.number(), lastUsedAt: z.number() })
 
 // the library's records: a bot's write_file and edit_file calls, in its chat or its tasks, and the user's saves
 const OF_BOT = '(transcript_id = ? or transcript_id in (select id from tasks where bot_id = ?))'
@@ -385,26 +417,4 @@ function hasTables(db: DatabaseSync): boolean {
   } catch {
     return false // not a database file at all
   }
-}
-
-function migrate(db: DatabaseSync) {
-  const version = checkVersion(db)
-  for (const [index, sql] of MIGRATIONS.entries()) {
-    if (index < version) continue
-    db.exec('begin')
-    try {
-      db.exec(sql)
-      db.exec(`pragma user_version = ${index + 1}`)
-      db.exec('commit')
-    } catch (error) {
-      db.exec('rollback')
-      throw error
-    }
-  }
-}
-
-function checkVersion(db: DatabaseSync): number {
-  const version = Number(db.prepare('pragma user_version').get()?.user_version)
-  if (version > MIGRATIONS.length) throw new Error(strings().harness.store.newerVersion)
-  return version
 }

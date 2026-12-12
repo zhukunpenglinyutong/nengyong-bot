@@ -1,12 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { z } from 'zod'
 import { MAIN_BOT_ID } from '../shared/bot'
 import type { HarnessEvent } from '../shared/bridge'
 import { newId } from '../shared/newId'
 import {
   bySkillFileOrder,
   isScript,
+  isSkillOfferFresh,
   type OfferedSkill,
   SKILL_FILE,
   Skill,
@@ -14,7 +14,6 @@ import {
   type SkillOffer,
   type SkillRef,
   type SkillView,
-  SKILL_OFFER_TTL_MS,
 } from '../shared/skill'
 import { strings } from '../shared/strings'
 import { checkPackage, type SkillFiles, skillBody } from './skillPackage'
@@ -26,9 +25,6 @@ const MAX_INSTRUCTIONS_CHARS = 40_000
 const MAX_LISTED_FILES = 300
 const MAX_TEXT_BYTES = 400_000 // a bigger file is not shown in the files dialog
 const STAGING_PREFIX = '.installing-'
-
-/** What use_skill records: the skill it opened, as <bot id>/<name>; what the panel counts as one use. */
-const Used = z.object({ used: z.string() })
 
 interface Offer {
   view: SkillOffer
@@ -94,7 +90,7 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
     if (!packages.length) throw new Error(skipped.length ? words.noneInstallable(skipped) : words.noSkill)
     const view: SkillOffer = { offer: newId('k'), botId, skills: packages.map(({ skill }) => skill), skipped }
     const now = Date.now()
-    for (const [id, waiting] of offers) if (now - waiting.at > SKILL_OFFER_TTL_MS) offers.delete(id)
+    for (const [id, waiting] of offers) if (!isSkillOfferFresh(waiting.at, now)) offers.delete(id)
     offers.set(view.offer, { view, chatBotId, packages, at: now })
     return view
   }
@@ -112,7 +108,7 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
 
   function settle(offerId: string, isAnswerable: (found: Offer) => boolean, names: string[], gone: string) {
     const found = offers.get(offerId)
-    if (!found || !isAnswerable(found) || Date.now() - found.at > SKILL_OFFER_TTL_MS) throw new Error(gone)
+    if (!found || !isAnswerable(found) || !isSkillOfferFresh(found.at, Date.now())) throw new Error(gone)
     const unknown = names.find((name) => !found.view.skills.some((skill) => skill.name === name))
     if (unknown) throw new Error(strings().harness.skills.notFound(unknown))
     // the card stays answerable until the install went through: a failed one can be tried again
@@ -129,9 +125,11 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
       throw new Error(strings().harness.skills.full(MAX_SKILLS, MAX_SKILLS - skillsOf(botId).length))
     try {
       for (const { skill, files } of chosen) {
-        placeFiles(path.join(dir, `${STAGING_PREFIX}${view.offer}-${skill.name}`), folderOf(botId, skill.name), files)
+        const staging = path.join(dir, `${STAGING_PREFIX}${view.offer}-${skill.name}`)
         const record = Skill.parse({ ...skill, installedAt: Date.now() }) // drops what only the card needs
-        store.updateBot(botId, { skills: [...skillsOf(botId).filter((each) => each.name !== record.name), record] })
+        placeFiles(staging, folderOf(botId, skill.name), files, () => {
+          store.updateBot(botId, { skills: [...skillsOf(botId).filter((each) => each.name !== record.name), record] })
+        })
       }
     } finally {
       if (chosen.length) publish(botId)
@@ -150,29 +148,14 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
   /** What `botId`'s panel lists: its own skills, or every bot's for the main bot, who can use them all. */
   function views(botId: string): SkillView[] {
     const owners = ownersFor(botId)
-    const usedAt = useTimes([...new Set([...owners, MAIN_BOT_ID])])
+    if (!owners.some((owner) => skillsOf(owner).length)) return []
+    const usage = store.skillUsage([...owners, MAIN_BOT_ID])
     return owners.flatMap((owner) =>
       skillsOf(owner).map((skill) => {
-        const times = usedAt.get(`${owner}/${skill.name}`) ?? []
-        return { ...skill, botId: owner, uses: times.length, lastUsedAt: times.at(-1) ?? null }
+        const stats = usage.get(`${owner}/${skill.name}`) ?? { uses: 0, lastUsedAt: null }
+        return { ...skill, botId: owner, ...stats }
       }),
     )
-  }
-
-  /** When each skill was opened by use_skill, by <bot id>/<name>, oldest first. */
-  function useTimes(botIds: string[]): Map<string, number[]> {
-    const times = new Map<string, number[]>()
-    for (const botId of botIds)
-      for (const entry of store.toolEntries(botId, 'use_skill')) {
-        const used = entry.kind === 'tool' ? Used.safeParse(entry.output).data?.used : undefined
-        if (used) times.set(used, [...(times.get(used) ?? []), entry.at])
-      }
-    for (const [key, list] of times)
-      times.set(
-        key,
-        [...list].sort((a, b) => a - b),
-      )
-    return times
   }
 
   function publish(botId: string) {
@@ -266,9 +249,10 @@ export function createSkills({ dir, store, emit }: SkillsOptions) {
 
 export type Skills = ReturnType<typeof createSkills>
 
-/** Writes a skill's files to `staging`, then puts that in place of `target`: the version there stays until the new one is in. */
-function placeFiles(staging: string, target: string, files: SkillFiles) {
+/** Keep the previous folder until the new files and their record are both in place. */
+function placeFiles(staging: string, target: string, files: SkillFiles, save: () => void) {
   const replaced = `${staging}-replaced`
+  let isPlaced = false
   try {
     for (const [file, data] of files) {
       fs.mkdirSync(path.dirname(path.join(staging, file)), { recursive: true })
@@ -277,9 +261,12 @@ function placeFiles(staging: string, target: string, files: SkillFiles) {
     fs.mkdirSync(path.dirname(target), { recursive: true })
     if (fs.existsSync(target)) fs.renameSync(target, replaced)
     fs.renameSync(staging, target)
+    isPlaced = true
+    save()
   } catch (error) {
-    fs.rmSync(staging, { recursive: true, force: true })
+    if (isPlaced) fs.renameSync(target, staging)
     if (fs.existsSync(replaced) && !fs.existsSync(target)) fs.renameSync(replaced, target)
+    fs.rmSync(staging, { recursive: true, force: true })
     throw error
   }
   fs.rmSync(replaced, { recursive: true, force: true })

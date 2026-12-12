@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Entry } from './bridge'
 import { DutyOffer } from './duty'
-import { SKILL_OFFER_TTL_MS, SkillOffer } from './skill'
+import { isSkillOfferFresh, SkillOffer } from './skill'
 
 export const MAX_ANSWERS = 4
 
@@ -57,34 +57,62 @@ export interface Decision {
  * come in any order.
  */
 export function pendingDecisions(entries: Entry[], now: number): Decision[] {
-  const answered = new Set(
-    entries.flatMap((entry) => (entry.kind === 'duty-answer' || entry.kind === 'skill-answer' ? [entry.offer] : [])),
-  )
-  const ignored = new Set(entries.flatMap((entry) => (entry.kind === 'ask-ignored' ? [entry.ask] : [])))
-  const replied = new Set(entries.flatMap((entry) => (entry.kind === 'user' && entry.quote ? [entry.quote.seq] : [])))
-  const lastPlainSeq = Math.max(
-    0,
-    ...entries.flatMap((entry) => (entry.kind === 'user' && !entry.quote ? [entry.seq] : [])),
-  )
-  const asks = entries
-    .flatMap((entry) => {
-      const ask = askOf(entry)
-      return ask ? [{ seq: entry.seq, at: entry.at, ask }] : []
-    })
-    .sort((a, b) => a.seq - b.seq)
-  const latestDutyCard = (botId: string) =>
-    asks.findLast(({ ask }) => ask.kind === 'duty' && ask.offer.botId === botId)?.seq
-  return asks.filter(({ seq, at, ask }) => {
-    if (ignored.has(seq)) return false
+  const { asks, status } = decisionsIn(entries, now)
+  return asks.filter((decision) => status(decision) === 'pending').sort((a, b) => a.seq - b.seq)
+}
+
+export function chatOffer(entries: Entry[], offerId: string, now: number) {
+  const { asks, status } = decisionsIn(entries, now)
+  const card = asks.find(({ ask }) => ask.kind !== 'question' && ask.offer.offer === offerId)
+  return card && { ask: card.ask, status: status(card) }
+}
+
+function decisionsIn(entries: Entry[], now: number) {
+  const answered = new Set<string>()
+  const ignored = new Set<number>()
+  const replied = new Set<number>()
+  const latestDutyCard = new Map<string, number>()
+  const asks: Decision[] = []
+  let lastPlainSeq = 0
+  for (const entry of entries) {
+    switch (entry.kind) {
+      case 'duty-answer':
+      case 'skill-answer':
+        answered.add(entry.offer)
+        break
+      case 'ask-ignored':
+        ignored.add(entry.ask)
+        break
+      case 'user':
+        if (entry.quote) replied.add(entry.quote.seq)
+        else lastPlainSeq = Math.max(lastPlainSeq, entry.seq)
+        break
+      case 'tool': {
+        const ask = askOf(entry)
+        if (!ask) break
+        asks.push({ seq: entry.seq, at: entry.at, ask })
+        if (ask.kind === 'duty') {
+          const { botId } = ask.offer
+          latestDutyCard.set(botId, Math.max(latestDutyCard.get(botId) ?? 0, entry.seq))
+        }
+        break
+      }
+    }
+  }
+
+  function status({ seq, at, ask }: Decision) {
+    if (ignored.has(seq)) return 'ignored'
+    if (ask.kind !== 'question' && answered.has(ask.offer.offer)) return 'answered'
     switch (ask.kind) {
       case 'duty':
-        return !answered.has(ask.offer.offer) && latestDutyCard(ask.offer.botId) === seq
+        return latestDutyCard.get(ask.offer.botId) === seq ? 'pending' : 'replaced'
       case 'skill':
-        return !answered.has(ask.offer.offer) && now - at < SKILL_OFFER_TTL_MS
+        return isSkillOfferFresh(at, now) ? 'pending' : 'expired'
       case 'question':
-        return seq > lastPlainSeq && !replied.has(seq)
+        return seq > lastPlainSeq && !replied.has(seq) ? 'pending' : 'answered'
       default:
         return ask satisfies never
     }
-  })
+  }
+  return { asks, status }
 }

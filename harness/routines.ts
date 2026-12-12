@@ -37,6 +37,7 @@ export const Routine = z.object({
   cron: z.string(),
   timezone: z.string(),
   isEnabled: z.boolean(),
+  enabledAt: z.number().optional(), // a tick can span the moment this routine was created or resumed
   flowId: z.string().optional(), // the flow of its bot each run follows
   model: ModelChoice.optional().catch(undefined), // what each run is set to; undefined: its flow's model, else its bot's task model, else the main one
 })
@@ -64,7 +65,10 @@ export const NewRoutine = z
 export function dueRoutines(state: HarnessState, from: Date, to: Date): { botId: string; routine: Routine }[] {
   return state.roster.flatMap((botId) =>
     (state.bots[botId]?.routines ?? []).flatMap((routine) => {
-      const next = routine.isEnabled ? nextRun(routine, from) : null
+      if (!routine.isEnabled) return []
+      const after =
+        routine.enabledAt !== undefined && routine.enabledAt > from.getTime() ? new Date(routine.enabledAt) : from
+      const next = nextRun(routine, after)
       return next && next <= to ? [{ botId, routine }] : []
     }),
   )
@@ -90,7 +94,10 @@ export function updateRoutines(
 ) {
   const bot = store.get().bots[botId]
   if (!bot) throw new Error(strings().harness.unknownBot(botId))
-  const routines = change(bot.routines)
+  const enabledIds = new Set(bot.routines.filter((routine) => routine.isEnabled).map((routine) => routine.id))
+  const routines = change(bot.routines).map((routine) =>
+    routine.isEnabled && !enabledIds.has(routine.id) ? { ...routine, enabledAt: Date.now() } : routine,
+  )
   store.updateBot(botId, { routines })
   emit({ kind: 'routines', botId, routines: routineViews(routines) })
 }

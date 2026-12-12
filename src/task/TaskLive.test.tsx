@@ -41,6 +41,7 @@ function renderLive(patch: Partial<TaskView> = {}, process?: TaskProcess, earlie
     <NavigationContext
       value={{
         openBot: vi.fn(),
+        openMessage: vi.fn(),
         openFlow: vi.fn(),
         openFlows: vi.fn(),
         openDuty: vi.fn(),

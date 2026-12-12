@@ -5,6 +5,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MAIN_BOT } from '../shared/bot'
+import { pendingDecisions } from '../shared/decisions'
 import { SidebarState } from '../shared/sidebar'
 import { checkDatabase, createStore } from './store'
 import type { Task } from './types'
@@ -64,21 +65,21 @@ it('reads a stretch of a transcript by seq, tool records included', () => {
 
 it('finds the last reply of a bot, past later user and tool entries', () => {
   const store = createStore(file)
-  expect(store.lastReply('chief')).toBeUndefined()
+  expect(store.preview('chief').reply).toBe('')
   store.append('chief', { kind: 'bot', text: '旧' })
   store.append('chief', { kind: 'bot', text: '新' })
   store.append('chief', { kind: 'tool', name: 'set_status' })
   store.append('chief', { kind: 'user', text: '还在吗' })
-  expect(store.lastReply('chief')).toBe('新')
+  expect(store.preview('chief').reply).toBe('新')
 })
 
 it('finds when a chat last had an entry of any kind, past the deleted ones', () => {
   const store = createStore(file)
-  expect(store.lastEntryAt('chief')).toBeUndefined()
+  expect(store.preview('chief').lastAt).toBeNull()
   const tool = store.append('chief', { kind: 'tool', name: 'set_status' })
   store.append('chief', { kind: 'user', text: '还在吗' })
   store.deleteMessages('chief', [2])
-  expect(store.lastEntryAt('chief')).toBe(tool.at)
+  expect(store.preview('chief').lastAt).toBe(tool.at)
 })
 
 it('refuses to change the brain of a bot it does not know', () => {
@@ -293,6 +294,18 @@ it('skips a stored task that does not parse', () => {
   expect(store.tasksOf('chief', 10)).toEqual([])
 })
 
+it('moves tasks between the active and ended lists without changing ties or mixing up their owners', () => {
+  const store = createStore(file)
+  store.saveTask(task({ id: 'old', botId: 'helper', status: 'waiting' }))
+  for (const id of ['second', 'first']) store.saveTask(task({ id, status: 'done', createdAt: 2 }))
+  expect(store.tasksRequestedBy('chief', 2).map((item) => item.id)).toEqual(['old', 'second'])
+  store.saveTask(task({ id: 'old', botId: 'helper', status: 'done' }))
+  expect(store.unfinishedTasks()).toEqual([])
+  expect(store.tasksOf('chief', 2).map((item) => item.id)).toEqual(['second', 'first'])
+  expect(store.tasksRequestedBy('chief', 2).map((item) => item.id)).toEqual(['second', 'first'])
+  store.close()
+})
+
 it('numbers the entries of a task on their own and reads them back by its id', () => {
   const store = createStore(file)
   store.append('chief', { kind: 'user', text: 'a' })
@@ -342,7 +355,19 @@ it('leaves deleted messages out of the history, a stretch by seq and the last re
   store.deleteMessages('chief', [2, 4])
   expect(texts(store.history('chief'))).toEqual(['a', 'c'])
   expect(texts(store.range('chief', 1))).toEqual(['a', 'c'])
-  expect(store.lastReply('chief')).toBeUndefined()
+  expect(store.preview('chief').reply).toBe('')
+})
+
+it('invalidates an older build’s summary that may include a deleted message', () => {
+  const store = createStore(file)
+  store.syncRoster([{ id: 'chief', name: 'CEO' }])
+  store.append('chief', { kind: 'user', text: '旧地址' })
+  store.updateBot('chief', { summary: '旧地址', summarizedUpTo: 1 })
+  store.close()
+  raw("insert into deleted (transcript_id, seq) values ('chief', 1)")
+  const reopened = createStore(file)
+  expect(reopened.get().bots.chief).toMatchObject({ summary: '', summarizedUpTo: 0 })
+  reopened.close()
 })
 
 it('keeps numbering after a deleted last message, so a new one never takes its seq', () => {
@@ -371,6 +396,29 @@ const askUser = {
   output: { question: '补吗？', answers: ['补', '不补'] },
 } as const
 
+it('indexes existing decisions and skill uses on upgrade while skipping unreadable records', () => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  db.exec(`create table entries (bot_id text not null, seq integer not null, data text not null, primary key (bot_id, seq)) strict;
+    create table kv (key text primary key, value text not null) strict;
+    pragma user_version = 1;`)
+  const insert = db.prepare("insert into entries values ('chief', ?, ?)")
+  insert.run(1, 'not json')
+  insert.run(2, JSON.stringify({ ...askUser, seq: 2, at: 20 }))
+  insert.run(4, JSON.stringify({ kind: 'tool', name: 'use_skill', seq: 4, at: 40, output: { used: 'chief/report' } }))
+  insert.run(
+    5,
+    JSON.stringify({ kind: 'tool', name: 'use_skill', seq: 5, at: 'bad', output: { used: 'chief/report' } }),
+  )
+  insert.run(6, '{"kind":"tool","name":"use_skill","seq":6,"at":9223372036854775807,"output":{"used":"chief/old"}}')
+  insert.run(7, '{"kind":"tool","name":"use_skill","seq":7,"at":1e999,"output":{"used":"chief/report"}}')
+  db.close()
+  const store = createStore(file)
+  expect(store.decisionCount('chief')).toBe(1)
+  expect(store.skillUsage(['chief'])).toEqual(new Map([['chief/report', { uses: 1, lastUsedAt: 40 }]]))
+  store.close()
+})
+
 it('counts a question until the user replies to it or writes without replying to something else, or ignores it', () => {
   const store = createStore(file)
   store.append('chief', askUser)
@@ -393,6 +441,31 @@ it('takes an ignore back: the ask waits again and the record is gone from every 
   expect(store.history('chief').map((entry) => entry.kind)).toEqual(['tool'])
 })
 
+it('finds the same questions as the visible history after any subset of replies is deleted', () => {
+  const store = createStore(':memory:')
+  for (let mask = 0; mask < 16; mask++) {
+    const id = `chat-${mask}`
+    const first = store.append(id, askUser)
+    const message = store.append(id, { kind: 'bot', text: '还有一件事' })
+    const plain = store.append(id, { kind: 'user', text: '好' })
+    const second = store.append(id, askUser)
+    const replies = [first, message, second].map(({ seq }) =>
+      store.append(id, { kind: 'user', text: '补', quote: { seq, text: '引用' } }),
+    )
+    const removed = [plain, ...replies].filter((_, index) => mask & (1 << index))
+    if (removed.length)
+      store.deleteMessages(
+        id,
+        removed.map((entry) => entry.seq),
+      )
+    store.append(id, { kind: 'ask-ignored', ask: second.seq })
+    expect(store.decisions(id)).toEqual(pendingDecisions(store.history(id), Date.now()))
+    store.unignoreAsk(id, second.seq)
+    expect(store.decisions(id)).toEqual(pendingDecisions(store.history(id), Date.now()))
+  }
+  store.close()
+})
+
 it('keeps deletions across a reopen', () => {
   const store = createStore(file)
   store.append('chief', { kind: 'user', text: 'a' })
@@ -400,6 +473,29 @@ it('keeps deletions across a reopen', () => {
   store.deleteMessages('chief', [1])
   store.close()
   expect(texts(createStore(file).history('chief'))).toEqual(['b'])
+})
+
+it('leaves the sidebar in sync with the roster if writing the roster fails', () => {
+  const store = createStore(file)
+  const original = SidebarState.parse({ bots: [MAIN_BOT] })
+  store.saveSidebar(original)
+  raw(
+    "create trigger fail_roster before update on kv when new.key = 'state' begin select raise(abort, 'disk full'); end",
+  )
+  const renamed = { ...MAIN_BOT, name: '新名字' }
+  expect(() => store.saveSidebar({ ...original, bots: [renamed] })).toThrow('disk full')
+  expect(store.sidebar()).toEqual(original)
+  expect(store.get().bots[MAIN_BOT.id].name).toBe(MAIN_BOT.name)
+})
+
+it('keeps the whole bot when deleting it fails while saving the remaining brains', () => {
+  const store = createStore(file)
+  store.syncRoster([{ id: 'chief', name: 'CEO' }])
+  store.append('chief', { kind: 'user', text: '保留' })
+  raw("create trigger fail_save before update on kv begin select raise(abort, 'disk full'); end")
+  expect(() => store.deleteBot('chief')).toThrow('disk full')
+  expect(store.get().roster).toContain('chief')
+  expect(texts(store.history('chief'))).toEqual(['保留'])
 })
 
 it('deletes a bot with its chat, task, usage and place in the recycle bin', () => {

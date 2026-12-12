@@ -54,6 +54,7 @@ export const backup = {
     accessDenied: '没有权限：这个 AccessKey 不能读写这个 Bucket',
     noBucket: '没有这个 Bucket，或者地域选错了',
     storageError: (code: string) => `对象存储报错：${code}`,
+    fileChanged: (path: string) => `备份时 ${path} 有改动，等文件保存好再试`,
     damaged: (path: string) => `这份备份里的 ${path} 已经损坏`,
     cannotOpen: (error: string) => `打不开备份文件夹：${error}`,
   },

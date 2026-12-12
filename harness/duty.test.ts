@@ -105,6 +105,34 @@ it('refuses a card a newer one for the same bot replaced', () => {
   expect(() => agree(older)).toThrow('替代')
 })
 
+it('only accepts the last card in chat order for each bot even when the clock goes backwards', () => {
+  const older = offerDuty(store, 'writer', plan(), [], false)
+  const latest = offerDuty(store, 'writer', { ...plan(), purpose: '新版职责' }, [], false)
+  const other = offerDuty(store, 'chief', plan(), [], false)
+  const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(3000).mockReturnValueOnce(2000).mockReturnValueOnce(1000)
+  for (const card of [older, latest, other]) propose(card, 'chief')
+  clock.mockRestore()
+  expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([2, 3])
+  expect(() => agree(older, false, 'chief')).toThrow('替代')
+  expect(emit).not.toHaveBeenCalled()
+  store.append('chief', agree(latest, false, 'chief'))
+  expect(store.get().bots.writer.duty).toMatchObject({ version: 1, purpose: '新版职责' })
+  expect(store.decisions('chief').map(({ seq }) => seq)).toEqual([3])
+})
+
+it('rejects a stale click on an ignored duty card until the user undoes the ignore', () => {
+  const card = propose(offerDuty(store, 'writer', plan(okrOf()), [], true))
+  store.append('writer', { kind: 'ask-ignored', ask: 1 })
+  expect(() => agree(card, true)).toThrow('不等你决定')
+  expect(store.get().bots.writer).toMatchObject({ duty: { version: 0 }, routines: [] })
+  expect(emit).not.toHaveBeenCalled()
+  store.unignoreAsk('writer', 1)
+  store.append('writer', agree(card, true))
+  expect(store.get().bots.writer.duty.version).toBe(1)
+  expect(store.get().bots.writer.routines).toHaveLength(1)
+  expect(store.decisions('writer')).toEqual([])
+})
+
 it('refuses a card answered already', () => {
   const offer = propose(offerDuty(store, 'writer', plan(), [], false))
   store.append('writer', agree(offer))
@@ -125,7 +153,7 @@ it('makes the weekly review a Monday 9:00 routine the first time it is turned on
   setReview(store, emit, 'writer', false)
   setReview(store, emit, 'writer', true)
   setReview(store, emit, 'writer', false)
-  expect(store.get().bots.writer.routines).toEqual([{ ...routine, isEnabled: false }])
+  expect(store.get().bots.writer.routines).toEqual([{ ...routine, isEnabled: false, enabledAt: expect.any(Number) }])
 })
 
 it('greets a new bot by asking what to take care of, quoting the one line it was made with', () => {

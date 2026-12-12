@@ -21,6 +21,9 @@ import abilities from './releases/1.0.0-beta.7/abilities.webp'
 import asleep from './releases/1.0.0-beta.7/asleep.webp'
 import guide from './releases/1.0.0-beta.7/guide.webp'
 import okr from './releases/1.0.0-beta.7/okr.webp'
+import report from './releases/1.0.0-beta.8/report.webp'
+import search from './releases/1.0.0-beta.8/search.webp'
+import sidebar from './releases/1.0.0-beta.8/sidebar.webp'
 
 export type ReleaseMedia =
   | { kind: 'image'; src: string; alt: string }
@@ -44,6 +47,16 @@ const words = strings().releases
 
 /** Newest first; the first one is the version running now. */
 export const RELEASES: Release[] = [
+  {
+    version: '1.0.0-beta.8',
+    date: '2026-12-12',
+    ...words.versions['1.0.0-beta.8'],
+    highlights: [
+      image(words.highlights.chatSearch, search),
+      image(words.highlights.routineReports, report),
+      image(words.highlights.compactSidebar, sidebar),
+    ],
+  },
   {
     version: '1.0.0-beta.7',
     date: '2026-12-08',

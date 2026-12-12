@@ -13,7 +13,7 @@ import type { SelectableMessage } from './selection'
 import { type CardLook, ShareCard } from './ShareCard'
 import { strings } from '../../shared/strings'
 
-const EXPORT_SCALE = 3 // a 420 px card becomes 1260 px wide: sharp when zoomed in on a phone
+const EXPORT_SCALE = 3
 const LOOKS = [
   { id: 'bot', label: strings().chat.share.looks.bot },
   { id: 'plain', label: strings().chat.share.looks.plain },

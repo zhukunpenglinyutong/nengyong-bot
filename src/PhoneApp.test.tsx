@@ -13,12 +13,12 @@ afterEach(() => {
 })
 
 /** The demo's bridge with events the test sends, and a connection the test switches. */
-function renderPhone() {
+function renderPhone(demo = createDemoBridge()) {
   let listener: (event: HarnessEvent) => void = () => {}
   let connection: Connection = 'online'
   const watchers = new Set<() => void>()
   const bridge = {
-    ...createDemoBridge(),
+    ...demo,
     onEvent: (onEvent: (event: HarnessEvent) => void) => {
       listener = onEvent
       return () => {}
@@ -102,6 +102,29 @@ it('counts what waits beside the title, and drops the card to answer it below', 
   await userEvent.click(screen.getByRole('button', { name: '先不订' }))
   expect(screen.queryByRole('button', { name: '先不订' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '1 件等你决定' })).not.toBeInTheDocument()
+})
+
+it('previews files offered for another bot while leaving installation to the computer', async () => {
+  const desktop = createDemoBridge()
+  const collection = await desktop.uploadSkill('repo', 'folder')
+  if (!collection) throw new Error('missing demo offer')
+  const offer = { ...collection, skills: collection.skills.slice(0, 1) }
+  const phone = renderPhone(desktop)
+  await userEvent.click(screen.getByRole('button', { name: /小满/ }))
+  phone.emit({
+    kind: 'entry',
+    botId: 'chief',
+    entry: { kind: 'tool', name: 'install_skill', input: {}, output: offer, seq: 10_000, at: Date.now() },
+  })
+  await userEvent.click(screen.getByRole('button', { name: '1 件等你决定' }))
+  await userEvent.click(screen.getByRole('button', { name: /看一看/ }))
+  const card = within(screen.getByRole('dialog'))
+  expect(card.getByText('在电脑上确认')).toBeInTheDocument()
+  expect(card.queryByRole('button', { name: /^装上/ })).not.toBeInTheDocument()
+  await act(() => userEvent.click(card.getByRole('button', { name: '查看文件' })))
+  const files = within(screen.getByRole('dialog', { name: 'xlsx 的文件' }))
+  expect(files.getByText('还没装 · 装给GitHub 数据日报')).toBeInTheDocument()
+  expect(await files.findByRole('button', { name: /recalc\.py/ })).toBeInTheDocument()
 })
 
 it('shows the panel as a sheet, with the name and the look not to be changed', async () => {

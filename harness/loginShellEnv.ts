@@ -6,18 +6,24 @@ const ENV_MAX_BYTES = 10_000_000
 const MARKER = '__NENGYONGBOT_ENV__'
 // PATH on its own as well: an `env` without -0 prints nothing, and PATH alone still finds npx and node
 const SCRIPT = `printf '${MARKER}%s${MARKER}' "$PATH"; /usr/bin/env -0; printf '${MARKER}'`
-let cached: Promise<Record<string, string> | undefined> | null = null
+let cached: Promise<Record<string, string> | undefined> | undefined
+let isReading = false
 
 /** The environment of the user's login shell, read once; undefined on Windows or when the shell cannot be read. */
 export function loginShellEnv(): Promise<Record<string, string> | undefined> {
-  cached ??= readLoginShellEnv()
-  return cached
+  return cached ?? rereadLoginShellEnv()
 }
 
 /** Reads it again: what the user just installed may have added to their profile. A failed read keeps the last one. */
 export function rereadLoginShellEnv(): Promise<Record<string, string> | undefined> {
+  if (isReading && cached) return cached
   const previous = cached
-  cached = readLoginShellEnv().then((env) => env ?? previous ?? undefined)
+  isReading = true
+  cached = readLoginShellEnv()
+    .then((env) => env ?? previous)
+    .finally(() => {
+      isReading = false
+    })
   return cached
 }
 

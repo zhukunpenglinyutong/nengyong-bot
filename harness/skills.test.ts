@@ -2,9 +2,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessEvent } from '../shared/bridge'
-import type { SkillOffer } from '../shared/skill'
+import { SKILL_OFFER_TTL_MS, type SkillOffer } from '../shared/skill'
 import { createSkills } from './skills'
 import { createStore, type Store } from './store'
 
@@ -92,6 +92,45 @@ describe('an install card', () => {
     expect(() => skills.answer('balance', offer.offer, ['pdf'])).toThrow('失效')
   })
 
+  it('cannot install from a chat record alone after a restart loses the staged files', async () => {
+    const offer = await setup().offer('chief', 'balance', folder('pdf'))
+    store.append('chief', { kind: 'tool', name: 'install_skill', input: {}, output: offer })
+    store.close()
+    store = createStore(path.join(dir, 'nengyongbot.db'))
+    const reopened = setup()
+    expect(store.history('chief')).toMatchObject([{ output: { offer: offer.offer } }])
+    expect(() => reopened.answer('chief', offer.offer, ['pdf'])).toThrow('重新读一次')
+    expect(store.get().bots.balance.skills).toEqual([])
+  })
+
+  it.each([
+    { age: SKILL_OFFER_TTL_MS - 1, isFresh: true },
+    { age: SKILL_OFFER_TTL_MS, isFresh: false },
+    { age: SKILL_OFFER_TTL_MS + 1, isFresh: false },
+  ])('checks the lifetime of chat and upload cards at $age ms', async ({ age, isFresh }) => {
+    const skills = setup()
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      const chat = await skills.offer('balance', 'balance', folder('pdf'))
+      const upload = skills.upload('balance', folder('xlsx'))
+      clock.mockReturnValue(start + age)
+      const answer = () => skills.answer('balance', chat.offer, ['pdf'])
+      const answerUpload = () => skills.answerUpload('balance', upload.offer, ['xlsx'])
+      if (isFresh) {
+        answer()
+        answerUpload()
+        expect(store.get().bots.balance.skills).toHaveLength(2)
+      } else {
+        expect(answer).toThrow('重新读一次')
+        expect(answerUpload).toThrow('重新上传')
+        expect(store.get().bots.balance.skills).toEqual([])
+      }
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('is answered only in the chat it was shown in', async () => {
     const skills = setup()
     const offer = await skills.offer('chief', 'balance', folder('pdf'))
@@ -112,6 +151,35 @@ describe('an install card', () => {
     expect(offer.skills[0]?.replaces).toBe('1.0.0')
     skills.answer('balance', offer.offer, ['pdf'])
     expect(store.get().bots.balance?.skills).toMatchObject([{ name: 'pdf', version: '1.1.0' }])
+  })
+
+  it('restores the previous files if saving the replacement fails and lets the same card retry', async () => {
+    const skills = setup()
+    await install(skills, 'balance', 'pdf')
+    const root = skills.folder('balance', 'pdf')
+    const original = fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8')
+    const offer = await skills.offer('balance', 'balance', folder('pdf', '2.0.0'))
+    vi.spyOn(store, 'updateBot').mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+    const answer = () => skills.answer('balance', offer.offer, ['pdf'])
+    expect(answer).toThrow('disk full')
+    expect(fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8')).toBe(original)
+    expect(skills.views('balance')).toMatchObject([{ version: '1.0.0' }])
+    answer()
+    expect(skills.views('balance')).toMatchObject([{ version: '2.0.0' }])
+    expect(fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8')).toContain('version: 2.0.0')
+  })
+
+  it('leaves no unrecorded files if saving a first install fails', async () => {
+    const skills = setup()
+    const offer = await skills.offer('balance', 'balance', folder('pdf'))
+    vi.spyOn(store, 'updateBot').mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+    expect(() => skills.answer('balance', offer.offer, ['pdf'])).toThrow('disk full')
+    expect(fs.existsSync(path.join(skillsDir(), 'balance', 'pdf'))).toBe(false)
+    expect(skills.views('balance')).toEqual([])
   })
 
   it('records a skill only the user calls on, as SKILL.md says', async () => {
@@ -262,6 +330,13 @@ it('clears what an install cut short left behind', () => {
 })
 
 describe('the panel', () => {
+  it('skips usage queries when no skills are installed', () => {
+    const skills = setup()
+    const usage = vi.spyOn(store, 'skillUsage')
+    expect(skills.views('chief')).toEqual([])
+    expect(usage).not.toHaveBeenCalled()
+  })
+
   it('lists a bot its own skills, and the main bot every bot', async () => {
     const skills = setup()
     await install(skills, 'balance', 'pdf')
@@ -279,6 +354,31 @@ describe('the panel', () => {
     store.append('t1', { kind: 'tool', name: 'use_skill', input: { skill: 'pdf' }, output: { used: 'balance/pdf' } })
     store.append('t2', { kind: 'tool', name: 'use_skill', input: {}, output: { used: 'balance/pdf' } })
     expect(skills.views('balance')).toMatchObject([{ name: 'pdf', uses: 2, lastUsedAt: expect.any(Number) }])
+  })
+
+  it('counts uses by owner without loading the instructions from previous runs into the panel', async () => {
+    const skills = setup()
+    await install(skills, 'chief', 'pdf')
+    await install(skills, 'balance', 'pdf')
+    const fullEntries = vi.spyOn(store, 'toolEntries')
+    const use = (id: string, used: string) =>
+      store.append(id, { kind: 'tool', name: 'use_skill', output: { used, instructions: 'x'.repeat(40_000) } })
+    use('chief', 'chief/pdf')
+    const last = use('balance', 'balance/pdf')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(last.at - 1)
+    try {
+      use('chief', 'balance/pdf')
+    } finally {
+      clock.mockRestore()
+    }
+    store.append('chief', { kind: 'tool', name: 'use_skill', output: { used: 123 } })
+    store.append('chief', { kind: 'tool', name: 'read_file', output: { used: 'chief/pdf' } })
+    expect(skills.views('balance')).toMatchObject([{ uses: 2, lastUsedAt: last.at }])
+    expect(skills.views('chief')).toMatchObject([
+      { botId: 'chief', uses: 1 },
+      { botId: 'balance', uses: 2, lastUsedAt: last.at },
+    ])
+    expect(fullEntries).not.toHaveBeenCalled()
   })
 })
 

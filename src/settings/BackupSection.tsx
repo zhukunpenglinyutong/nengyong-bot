@@ -150,7 +150,6 @@ function Summary({ backup, flash }: { backup: BackupView; flash: string | null }
       </>
     )
   }
-  if (flash) return <span className="text-ink">{flash}</span>
   const failing = [
     ...(backup.local.failure ? [words.local] : []),
     ...backup.targets
@@ -158,6 +157,7 @@ function Summary({ backup, flash }: { backup: BackupView; flash: string | null }
       .map((target) => strings().backup.providers[target.provider].name),
   ]
   if (failing.length > 0) return <span className="text-danger">{words.failing(words.names(failing))}</span>
+  if (flash) return <span className="text-ink">{flash}</span>
   if (backup.local.lastAt === null) return words.never
   const time = timeLabel(backup.local.lastAt)
   return backup.targets.length > 0 ? words.allOk(time) : words.lastAt(time)
@@ -180,10 +180,10 @@ function PlaceHint({
   const status = id === LOCAL_BACKUP ? backup.local : backup.targets.find((target) => target.id === id)?.status
   const text = (() => {
     if (percent === 0) return words.queued
-    if (percent === 100) return <span className="text-ink">{words.justNow}</span>
-    if (percent !== undefined) return words.percent(percent)
-    if (flash) return <span className="text-ink">{flash}</span>
+    if (percent !== undefined && percent < 100) return words.percent(percent)
+    if (flash && percent === undefined) return <span className="text-ink">{flash}</span>
     if (status?.failure) return <span className="text-danger">{failureLabel(status.failure)}</span>
+    if (percent === 100) return <span className="text-ink">{words.justNow}</span>
     return children
   })()
   return <span className="mt-0.5 block text-xs text-muted">{text}</span>

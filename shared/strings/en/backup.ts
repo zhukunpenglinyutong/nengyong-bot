@@ -58,6 +58,7 @@ export const backup: Strings['backup'] = {
     accessDenied: 'Not allowed: this AccessKey cannot read and write the bucket',
     noBucket: 'No such bucket, or the wrong region',
     storageError: (code) => `Object storage error: ${code}`,
+    fileChanged: (path) => `${path} changed during backup. Try again after the file finishes saving.`,
     damaged: (path) => `${path} in this backup is damaged`,
     cannotOpen: (error) => `Cannot open the backup folder: ${error}`,
   },

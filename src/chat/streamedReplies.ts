@@ -34,5 +34,26 @@ export function createStreamedReplies() {
 }
 
 export function useStreamedReply(replies: StreamedReplies, botId: string): string {
-  return useSyncExternalStore(replies.subscribe, () => replies.of(botId))
+  const text = useSyncExternalStore(replies.subscribe, () => replies.of(botId))
+  return previewTableHeader(text)
+}
+
+function previewTableHeader(text: string) {
+  const line = text.lastIndexOf('\n') + 1
+  if (!line || text[line] !== '|') return text
+  const divider = text.slice(line)
+  if (!/^\|[ |:\t-]*$/.test(divider) || !divider.includes('-')) return text
+  const start = text.lastIndexOf('\n', line - 2) + 1
+  if (start && text[start - 2] !== '\n') return text
+  const header = text.slice(start, line - 1).trimEnd()
+  if (!/^\|[^\\`]+\|$/.test(header) || /```|~~~/.test(text)) return text
+  const columns = header.split('|').length - 2
+  const cells = divider.trimEnd().replace(/\|$/, '').split('|').slice(1)
+  if (
+    columns < 2 ||
+    cells.length > columns ||
+    (cells.length === columns && cells.every((cell) => /^:?-+:?$/.test(cell.trim())))
+  )
+    return text
+  return text.slice(0, line) + '|' + '---|'.repeat(columns)
 }

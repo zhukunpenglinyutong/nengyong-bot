@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MAIN_BOT, type Bot } from '../../shared/bot'
@@ -14,12 +14,14 @@ afterEach(cleanup)
 // jsdom loads no Tailwind: the box needs its line height to tell one line from several
 document.head.insertAdjacentHTML('beforeend', '<style>[role="textbox"] { line-height: 24px }</style>')
 
-function renderChat(entries: Entry[], queued: string[] = []) {
+function renderChat(entries: Entry[], queued: string[] = [], focus?: { seq: number; query?: string; nonce: number }) {
   const drafts = createDrafts()
   const streamedReplies = createStreamedReplies()
   const onSend = vi.fn(() => true)
+  const onDelete = vi.fn()
   const navigation = {
     openBot: vi.fn(),
+    openMessage: vi.fn(),
     openFlow: vi.fn(),
     openFlows: vi.fn(),
     openDuty: vi.fn(),
@@ -28,19 +30,20 @@ function renderChat(entries: Entry[], queued: string[] = []) {
     openMiniApp: vi.fn(),
     openTask: vi.fn(),
   }
-  const view = (thread: Thread, bot: Bot) => (
+  const view = (thread: Thread, bot: Bot, currentFocus = focus) => (
     <NavigationContext value={navigation}>
       <ChatView
         bot={bot}
         sidebar={DEMO_SIDEBAR}
         thread={thread}
+        focus={currentFocus}
         streamedReplies={streamedReplies}
         sendKey="enter"
         attachmentUrl={(path) => path}
         onOpenFile={() => {}}
         onSend={onSend}
         onStopReply={() => {}}
-        onDelete={() => {}}
+        onDelete={onDelete}
         thumbUrl={() => ''}
         viewing={undefined}
         drafts={drafts}
@@ -57,10 +60,35 @@ function renderChat(entries: Entry[], queued: string[] = []) {
     user: userEvent.setup(),
     drafts,
     onSend,
-    update: (entries: Entry[], queued: string[] = [], bot = MAIN_BOT) =>
-      rerender(view({ ...initial, entries, queued }, bot)),
+    onDelete,
+    update: (entries: Entry[], queued: string[] = [], bot = MAIN_BOT, nextFocus = focus) =>
+      rerender(view({ ...initial, entries, queued }, bot, nextFocus)),
   }
 }
+
+it('deletes only visible picks in chat order after a selected message disappears and a new one arrives', async () => {
+  const entries: Entry[] = [
+    { kind: 'user', seq: 1, at: 1, text: '开头' },
+    { kind: 'bot', seq: 3, at: 3, text: '中间' },
+    { kind: 'user', seq: 5, at: 5, text: '最后' },
+  ]
+  const { user, update, onDelete } = renderChat(entries)
+  const messages = within(screen.getByTestId('messages'))
+  await user.click(messages.getAllByRole('button', { name: '更多' })[2])
+  await user.click(screen.getByRole('menuitem', { name: '多选' }))
+  await user.click(messages.getAllByRole('checkbox')[0])
+  update([...entries.slice(1), { kind: 'bot', seq: 7, at: 7, text: '新回复' }])
+  const bar = screen.getByRole('toolbar', { name: '多选操作' })
+  expect(bar).toHaveTextContent('已选 1 条')
+  const rows = messages.getAllByRole('checkbox')
+  expect(rows[1]).toBeChecked()
+  expect(rows[2]).not.toBeChecked()
+  await user.click(rows[0])
+  await user.click(within(bar).getByRole('button', { name: '删除' }))
+  const dialog = screen.getByRole('dialog', { name: '删除 2 条消息？' })
+  await user.click(within(dialog).getByRole('button', { name: '删除' }))
+  expect(onDelete).toHaveBeenCalledWith([3, 5])
+})
 
 it('recalls user and queued text while skipping replies and attachment-only messages', async () => {
   const { user } = renderChat(
@@ -160,4 +188,34 @@ it('does not recall what a mini app sent for the user', async () => {
   await user.click(input)
   await user.keyboard('{arrowup}')
   expect(input).toHaveTextContent('自己写的')
+})
+
+it('highlights an exact phrase with spaces as one span instead of marking stray single characters', () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  const entries: Entry[] = [
+    { kind: 'bot', seq: 1, at: 1, text: '作者 19:40 推送，已在接口处补注释，现 4 提交 17 文件，142 过' },
+  ]
+  renderChat(entries, [], { seq: 1, query: '释，现 4 提', nonce: 1 })
+  const focused = screen.getByText('释，现 4 提').closest('[data-focused]')
+  const marks = focused?.querySelectorAll('mark[data-search-match]') ?? []
+  expect([...marks].map((mark) => mark.textContent)).toEqual(['释，现 4 提'])
+})
+
+it('marks and scrolls the focused message into view once it appears, highlighting matched terms in yellow', () => {
+  const scrollIntoView = vi.fn()
+  Element.prototype.scrollIntoView = scrollIntoView
+  const entries: Entry[] = [
+    { kind: 'user', seq: 1, at: 1, text: '第一条消息' },
+    { kind: 'bot', seq: 2, at: 2, text: '这里是 **要定位的那条回复** 和 `指示点` 内容' },
+  ]
+  const { update } = renderChat([], [], { seq: 2, query: '定位 指示点', nonce: 1 })
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  update(entries, [], MAIN_BOT, { seq: 2, query: '定位 指示点', nonce: 1 })
+  const focused = screen.getByText('定位').closest('[data-focused]')
+  expect(focused).toBeInTheDocument()
+  const marks = focused?.querySelectorAll('mark[data-search-match]') ?? []
+  expect([...marks].map((mark) => mark.textContent)).toEqual(['定位', '指示点'])
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+  expect(screen.getByText('第一条消息').closest('[data-focused]')).toBeNull()
 })

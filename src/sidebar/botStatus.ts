@@ -1,5 +1,5 @@
 import { isUnfinished, type TaskView } from '../../shared/bridge'
-import { type Asleep, asleepLabel, asleepOf } from '../asleep'
+import { type Asleep, asleepOf } from '../asleep'
 import { elapsedLabel } from '../elapsedLabel'
 import type { Thread } from '../harnessState'
 import { progressOf } from '../progressOf'
@@ -64,7 +64,7 @@ export function dotKindOf(status: BotStatus): DotKind | null {
   }
 }
 
-/** The line under the bot's name in place of its last reply; null while idle, when the last reply stays. */
+/** The line under the bot's name while it is doing something the user should see; null while idle or asleep. */
 export function statusLineOf(status: BotStatus, now: number): string | null {
   switch (status.kind) {
     case 'failed':
@@ -81,7 +81,6 @@ export function statusLineOf(status: BotStatus, now: number): string | null {
     case 'deciding':
       return strings().sidebar.status.decidingCount(status.count)
     case 'asleep':
-      return asleepLabel(status, now)
     case 'idle':
       return null
     default:

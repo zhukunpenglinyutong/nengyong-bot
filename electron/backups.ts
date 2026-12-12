@@ -120,8 +120,9 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, rest
   async function backUp(ids: string[]) {
     const percents = Object.fromEntries(ids.map((id) => [id, 0]))
     showProgress({ kind: 'backup', percents }, true)
-    const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'nengyongbot-backup-'))
+    let workDir: string | undefined
     try {
+      workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'nengyongbot-backup-'))
       const files = await collectFiles(store, dataDir, workDir, hashes).catch((error) => {
         throw new Error(strings().backup.errors.collectFailed(messageOf(error)))
       })
@@ -145,7 +146,7 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, rest
     } catch (error) {
       for (const id of ids) if (percents[id] !== 100) record(id, messageOf(error))
     } finally {
-      await fs.promises.rm(workDir, { recursive: true, force: true })
+      if (workDir) await fs.promises.rm(workDir, { recursive: true, force: true }).catch(cleanupFailed)
       progress = null
       publish()
       notice()
@@ -289,27 +290,32 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, rest
     if (running || isRestoring) throw new Error(strings().backup.errors.busy)
     const place = placeOf(source)
     isRestoring = true
-    const staging = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'nengyongbot-restore-'))
+    let staging: string | undefined
     try {
+      staging = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'nengyongbot-restore-'))
       showProgress({ kind: 'restore', step: 'download', percent: 0 }, true)
       await restoreSnapshot(place, id, staging, (percent) =>
         showProgress({ kind: 'restore', step: 'download', percent }),
       )
       checkBackup(staging, dataDir)
+      showProgress({ kind: 'restore', step: 'replace', percent: 100 }, true)
     } catch (error) {
-      await fs.promises.rm(staging, { recursive: true, force: true })
+      if (staging) await fs.promises.rm(staging, { recursive: true, force: true }).catch(cleanupFailed)
       isRestoring = false
       progress = null
       publish()
       throw error
     }
-    showProgress({ kind: 'restore', step: 'replace', percent: 100 }, true)
     try {
       importData(store, dataDir, staging)
     } catch (error) {
       dialog.showErrorBox(strings().backup.dialogs.restoreFailed, messageOf(error))
     } finally {
-      fs.rmSync(staging, { recursive: true, force: true })
+      try {
+        fs.rmSync(staging, { recursive: true, force: true })
+      } catch (error) {
+        cleanupFailed(error)
+      }
       restart() // the store is closed either way; the next start opens whichever data is in place
     }
   }
@@ -367,6 +373,8 @@ export function createBackups({ home, dataDir, appDir, store, emit, window, rest
 }
 
 const viewOf = ({ lastAt, failure }: ReturnType<typeof statusOf>) => ({ lastAt, failure })
+
+const cleanupFailed = (error: unknown) => console.error('could not remove the temporary backup directory:', error)
 
 function storeOf(target: Pick<SavedTarget, 'provider' | 'connection'>, secret: string): BackupStore {
   const { connection } = target

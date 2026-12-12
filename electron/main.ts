@@ -42,6 +42,7 @@ const emit = (event: HarnessEvent) => {
 function restart() {
   // app.exit skips will-quit: what a task started must not go on in a copy that no longer tracks it
   stopTasks?.()
+  lan?.close()
   // free the home now: the copy this one relaunches takes it as soon as this process ends
   releaseHome?.()
   // app.relaunch() would outlive the dev server that scripts/dev.mjs stops when Electron exits
@@ -230,7 +231,7 @@ app.whenReady().then(() => {
     dialog.showErrorBox(strings().main.homeInUse.title, strings().main.homeInUse.detail(home))
     return app.exit(0)
   }
-  app.on('will-quit', releaseHome)
+  app.on('quit', releaseHome)
   let dataDir: string
   let store: Store
   try {
@@ -240,6 +241,7 @@ app.whenReady().then(() => {
   } catch (error) {
     // nothing is opened on an unreadable database: an empty start would look like lost data
     dialog.showErrorBox(strings().main.cannotOpenData, error instanceof Error ? error.message : String(error))
+    releaseHome()
     return app.exit(1)
   }
   // Electron grants every permission unless told otherwise; the only frames inside the window are mini apps' pages

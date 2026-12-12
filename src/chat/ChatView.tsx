@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { type DragEvent, type ReactNode, useReducer, useRef, useState } from 'react'
+import { type DragEvent, type ReactNode, useRef, useState } from 'react'
 import type { Bot } from '../../shared/bot'
 import { isUnfinished, type TaskView } from '../../shared/bridge'
 import type { MiniApp } from '../../shared/miniApp'
@@ -28,7 +28,7 @@ import { Composer } from './Composer'
 import { MentionContext } from './MentionContext'
 import { MessageList } from './MessageList'
 import { SelectBar } from './SelectBar'
-import { selectableMessages, selectionOf } from './selection'
+import { type Selection, type SelectionEvent, selectableMessages, selectionOf } from './selection'
 import { ShareDialog } from './ShareDialog'
 import { type DraftChange, type Drafts, fillWith, useDraft } from './drafts'
 import type { StreamedReplies } from './streamedReplies'
@@ -39,6 +39,7 @@ interface Props {
   bot: Bot
   sidebar: SidebarState // its bots resolve [name](bot:id) mentions in replies; an @ in the message box offers them
   thread: Thread
+  focus?: { seq: number; query?: string; nonce: number } // jumped to from chat search: scroll to it, flash row, and highlight terms
   streamedReplies: StreamedReplies
   bubbleColor?: string // fills the user's bubbles; without one they are ink
   sendKey: SendKey
@@ -69,6 +70,7 @@ export function ChatView({
   bot,
   sidebar,
   thread,
+  focus,
   streamedReplies,
   bubbleColor,
   sendKey,
@@ -93,14 +95,14 @@ export function ChatView({
   const { openBot } = useNavigation()
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [jumps, setJumps] = useState<Jump[]>([]) // the mention clicks that led to this chat, latest last
-  const [selection, dispatchSelection] = useReducer(selectionOf, null)
+  const [selection, setSelection] = useState<Selection | null>(null)
   const [deleting, setDeleting] = useState<number[] | null>(null) // asking before these messages are deleted
   const [isSharing, setIsSharing] = useState(false)
   const [shownBotId, setShownBotId] = useState(bot.id)
   if (shownBotId !== bot.id) {
     setShownBotId(bot.id)
     if (jumps.at(-1)?.to !== bot.id) setJumps([]) // opened from the sidebar, a notice, the island: no way back
-    dispatchSelection({ kind: 'end' })
+    setSelection(null)
     setDeleting(null) // its seqs belong to the chat that was open
     setIsSharing(false)
   }
@@ -116,14 +118,17 @@ export function ChatView({
   const carded = new Set(messages.flatMap((message) => (message.kind === 'task' ? [message.taskId] : [])))
   // the ones it started from here show on their cards; the rest: a routine's, and ones other bots asked for
   const running = thread.panel.tasks.filter((task) => isUnfinished(task) && !carded.has(task.id))
-  const selectable = selectableMessages(messages)
-  const picked = selection ? selectable.filter((message) => selection.seqs.includes(message.seq)) : []
+  const selectable = selection ? selectableMessages(messages) : []
+  const picked = selection ? selectable.filter((message) => selection.seqs.has(message.seq)) : []
   const pickedSeqs = picked.map((message) => message.seq)
+  const dispatchSelection = (event: SelectionEvent) =>
+    setSelection((current) => selectionOf(current, event, selectable))
   const addFiles = (added: File[]) => editDraft(({ files }) => ({ files: [...files, ...added] }))
   const scroll = useStickToBottom(scrollRef, bot.id)
   const decisions = useDecisions({
     botId: bot.id,
     entries: thread.entries,
+    answering: thread.answering,
     onReply: (text, quoteSeq) => {
       if (!onSend(text, [], quoteSeq)) return false
       scroll.stick()
@@ -160,7 +165,7 @@ export function ChatView({
     if (event.key === 'Escape' && !event.isComposing) return dispatchSelection({ kind: 'end' })
     if ((event.metaKey || event.ctrlKey) && event.key === 'a') {
       event.preventDefault()
-      return dispatchSelection({ kind: 'all', seqs: selectable.map((message) => message.seq) })
+      return dispatchSelection({ kind: 'all' })
     }
     if ((event.key === 'Delete' || event.key === 'Backspace') && picked.length > 0) setDeleting(pickedSeqs)
   })
@@ -224,6 +229,8 @@ export function ChatView({
               key={bot.id}
               messages={messages}
               botId={bot.id}
+              focus={focus}
+              onRead={scroll.release}
               streamedReplies={streamedReplies}
               bubbleColor={bubbleColor}
               selection={selection}
@@ -261,7 +268,7 @@ export function ChatView({
               words.copiedLine(message.kind === 'bot' ? bot.name : words.me, message.text || words.attachment),
             )
             .join('\n\n')}
-          onSelectAll={() => dispatchSelection({ kind: 'all', seqs: selectable.map((message) => message.seq) })}
+          onSelectAll={() => dispatchSelection({ kind: 'all' })}
           onShare={() => setIsSharing(true)}
           onDelete={() => setDeleting(pickedSeqs)}
           onExit={() => dispatchSelection({ kind: 'end' })}

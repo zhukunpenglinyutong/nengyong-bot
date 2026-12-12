@@ -19,6 +19,7 @@ export interface Decisions {
 interface Options {
   botId: string
   entries: Entry[]
+  answering: number[]
   onReply: (text: string, quoteSeq: number) => boolean // false: refused, and the chat says why
   onIgnore: (seq: number, isIgnored: boolean) => Promise<boolean> // false: it failed, and the chat says why
 }
@@ -28,17 +29,18 @@ interface Options {
  * reaches the chat, and comes back if ignoring it fails; the island then shows the next one in line, or rests once none
  * is left.
  */
-export function useDecisions({ botId, entries, onReply, onIgnore }: Options): Decisions {
+export function useDecisions({ botId, entries, answering, onReply, onIgnore }: Options): Decisions {
   const [opened, setOpened] = useState<{ botId: string; seq: number } | null>(null)
-  const [settled, setSettled] = useState<string[]>([]) // botId#seq
+  const [hidden, setHidden] = useState<string[]>([]) // botId#seq of ignores awaiting confirmation
   const [ignoring, setIgnoring] = useState<{ id: number; botId: string; decision: Decision }>()
   useAutoDismiss(ignoring?.id, UNDO_MS, () => setIgnoring(undefined))
   const refOf = (seq: number) => `${botId}#${seq}`
-  const pending = pendingDecisions(entries, Date.now()).filter(({ seq }) => !settled.includes(refOf(seq)))
+  const pending = pendingDecisions(entries, Date.now()).filter(
+    ({ seq }) => !answering.includes(seq) && !hidden.includes(refOf(seq)),
+  )
   const shown = opened?.botId === botId ? pending.find(({ seq }) => seq === opened.seq) : undefined
 
-  const settle = (seq: number) => {
-    setSettled((current) => [...current, refOf(seq)])
+  const advance = (seq: number) => {
     if (shown?.seq !== seq) return
     const next = nextAfter(pending, seq)
     setOpened(next ? { botId, seq: next.seq } : null)
@@ -51,30 +53,30 @@ export function useDecisions({ botId, entries, onReply, onIgnore }: Options): De
     show: (seq) => setOpened(seq === null ? null : { botId, seq }),
     answer(seq, answer) {
       const isSent = onReply(answer, seq)
-      if (isSent) settle(seq)
+      if (isSent) advance(seq)
       return isSent
     },
     ignore(seq) {
       const decision = pending.find((candidate) => candidate.seq === seq)
       if (!decision) return
       const ref = refOf(seq)
-      settle(seq)
+      setHidden((current) => [...current, ref])
+      advance(seq)
       setIgnoring({ id: Date.now(), botId, decision })
       void onIgnore(seq, true).then((isDone) => {
-        if (isDone) return
-        setSettled((current) => current.filter((each) => each !== ref))
-        setIgnoring(undefined)
+        setHidden((current) => current.filter((each) => each !== ref))
+        if (!isDone) setIgnoring(undefined)
       })
     },
     undoIgnore() {
       if (ignoring?.botId !== botId) return
       const { seq } = ignoring.decision
       const ref = refOf(seq)
-      setSettled((current) => current.filter((each) => each !== ref))
+      setHidden((current) => current.filter((each) => each !== ref))
       setOpened({ botId, seq })
       setIgnoring(undefined)
       void onIgnore(seq, false).then((isDone) => {
-        if (!isDone) setSettled((current) => [...current, ref])
+        if (!isDone) setHidden((current) => [...current, ref])
       })
     },
   }

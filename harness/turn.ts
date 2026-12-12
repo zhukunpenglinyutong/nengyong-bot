@@ -46,11 +46,12 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
   let finishReason: FinishReason | undefined
   let streamed = ''
   let requestId: string | undefined
+  const hasBot = () => Boolean(store.get().bots[options.botId])
   const flush = () => {
     const text = streamed.trim()
     streamed = ''
     onStreaming('')
-    if (!text) return
+    if (!text || !hasBot()) return
     const model = options.model.name()
     const fallbackFrom = options.model.fallbackFrom()
     const entry = store.append(transcriptId, {
@@ -65,6 +66,7 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
   }
   const recordTool = (name: string, input: unknown, output: unknown) => {
     closing = undefined
+    if (!hasBot()) return
     onEntry(store.append(transcriptId, { kind: 'tool', name, input, output }))
   }
   let trace = startTrace(transcriptId, options.maxSteps, options.trace, Date.now())
@@ -131,7 +133,7 @@ export async function runTurn(options: TurnOptions): Promise<{ closing?: Paragra
           break
         case 'finish-step': {
           const usage = usageOf(part.usage)
-          if (usage) {
+          if (usage && hasBot()) {
             const { botId, runId } = options
             store.addUsage({ at: Date.now(), runId, transcriptId, botId, model: options.model.name(), ...usage })
           }

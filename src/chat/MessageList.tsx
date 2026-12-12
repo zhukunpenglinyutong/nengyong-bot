@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { imageType } from '../../shared/attachment'
 import { plainText } from '../../shared/plainText'
 import { Icon } from '../ui/Icon'
@@ -8,7 +8,7 @@ import { useNavigation } from '../NavigationContext'
 import { TaskRow } from '../task/TaskRow'
 import { useTasks } from '../TasksContext'
 import { ENTER } from '../ui/motion'
-import { miniAppIdsIn } from '../../shared/miniApp'
+import { type MiniApp, miniAppIdsIn } from '../../shared/miniApp'
 import type { Message } from './chatMessages'
 import { Markdown } from './Markdown'
 import { useMentions } from './MentionContext'
@@ -24,6 +24,8 @@ import { strings } from '../../shared/strings'
 interface Props {
   messages: Message[]
   botId: string
+  focus?: { seq: number; query?: string; nonce: number }
+  onRead: () => void
   streamedReplies: StreamedReplies
   bubbleColor?: string // fills the user's bubbles; without one they are ink
   selection: Selection | null // null: not in selection mode
@@ -63,6 +65,8 @@ function MessageItem({
   message,
   previous,
   botId,
+  focus,
+  onRead,
   streamedReplies,
   bubbleColor,
   selection,
@@ -72,12 +76,14 @@ function MessageItem({
   onOpenAsk,
   animateIn,
 }: ItemProps) {
-  const { bots } = useMentions()
+  const { bots, miniApps } = useMentions()
   const enter = animateIn ? ENTER : { initial: false as const }
   const row = (seq: number | undefined) => ({
     seq,
     isSelecting: selection !== null,
-    isSelected: seq !== undefined && selection !== null && selection.seqs.includes(seq),
+    isSelected: seq !== undefined && selection !== null && selection.seqs.has(seq),
+    focusNonce: seq !== undefined && focus?.seq === seq ? focus.nonce : undefined,
+    onFocusScroll: onRead,
     enter,
     onSelection,
   })
@@ -92,6 +98,12 @@ function MessageItem({
       return (
         <motion.div {...enter} className="my-4 max-w-[min(600px,62%)] self-center text-xs text-muted first:mt-0">
           {message.text}
+        </motion.div>
+      )
+    case 'task-result':
+      return (
+        <motion.div {...enter} className="mt-4 max-w-[560px] text-sm text-soft first:mt-0">
+          <TaskResult message={message} />
         </motion.div>
       )
     case 'from-bot':
@@ -135,7 +147,11 @@ function MessageItem({
                 data-user-bubble=""
                 className="rounded-2xl bg-ink px-3.5 py-2.5 wrap-anywhere whitespace-pre-wrap text-canvas data-tinted:text-white [&_[data-mention]]:font-semibold [&_[data-mention]]:text-inherit!"
               >
-                <MentionText text={message.text} bots={bots} />
+                <MentionText
+                  text={message.text}
+                  bots={bots}
+                  highlight={message.kind === 'user' && focus?.seq === message.seq ? focus.query : undefined}
+                />
               </div>
             )}
           </div>
@@ -143,10 +159,18 @@ function MessageItem({
       )
     case 'bot': {
       const { seq } = message
+      const linked = miniAppIdsIn(message.text).flatMap((id) => miniApps.filter((app) => app.id === id))
+      const hasReport = previous?.kind === 'task-result' && previous.isRoutine !== false && linked.length > 0
+      const highlight = seq !== undefined && focus?.seq === seq ? focus.query : undefined
       return (
         <SelectableRow {...row(seq)} side="start">
-          <div className="group relative rounded-2xl bg-bubble px-3.5 py-2.5 break-words shadow-ring">
-            <Markdown text={message.text} />
+          <div className="group relative w-fit max-w-full">
+            <Markdown
+              key={seq}
+              text={message.text}
+              highlight={highlight}
+              onExpandTable={hasReport ? onRead : undefined}
+            />
             {seq !== undefined && (
               <MessageActions
                 {...actions(seq, message.text)}
@@ -164,16 +188,14 @@ function MessageItem({
               {strings().chat.messages.fellBack}
             </p>
           )}
-          {message.at !== undefined && <LinkedMiniApps text={message.text} at={message.at} />}
+          {!hasReport && message.at !== undefined && <LinkedMiniApps linked={linked} at={message.at} />}
         </SelectableRow>
       )
     }
     case 'streaming':
       return (
         <SelectableRow {...row(undefined)} side="start">
-          <div className="rounded-2xl bg-bubble px-3.5 py-2.5 break-words shadow-ring">
-            <StreamedReply replies={streamedReplies} botId={botId} />
-          </div>
+          <StreamedReply replies={streamedReplies} botId={botId} />
         </SelectableRow>
       )
     case 'task':
@@ -187,6 +209,35 @@ function MessageItem({
     default:
       return message satisfies never
   }
+}
+
+function TaskResult({ message }: { message: Extract<Message, { kind: 'task-result' }> }) {
+  const [isOpen, setIsOpen] = useState(false)
+  return (
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 wrap-anywhere">
+        {message.model ? (
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => setIsOpen(!isOpen)}
+            className="group -mx-1 inline-flex max-w-full items-center gap-1 rounded-sm px-1 text-left"
+          >
+            {message.text}
+            <span className="shrink-0 transition-transform duration-150 group-aria-expanded:rotate-90">
+              <Icon name="chevron" size={13} />
+            </span>
+          </button>
+        ) : (
+          <span>{message.text}</span>
+        )}
+        <time className="text-xs whitespace-nowrap text-muted tabular-nums">{message.time}</time>
+      </div>
+      {isOpen && message.model && (
+        <div className="mt-1 text-xs wrap-anywhere">{strings().chat.messages.taskModel(message.model)}</div>
+      )}
+    </>
+  )
 }
 
 /** A task this chat started: its card, live while it runs and opening its live view; its note once it is not known. */
@@ -220,10 +271,9 @@ function StreamedReply({ replies, botId }: { replies: StreamedReplies; botId: st
 const CARDS_PER_REPLY = 2
 
 /** The mini apps a reply links, each as a card under it. */
-function LinkedMiniApps({ text, at }: { text: string; at: number }) {
-  const { miniApps, thumbUrl } = useMentions()
+function LinkedMiniApps({ linked, at }: { linked: MiniApp[]; at: number }) {
+  const { thumbUrl } = useMentions()
   const { openMiniApp } = useNavigation()
-  const linked = miniAppIdsIn(text).flatMap((id) => miniApps.filter((app) => app.id === id))
   return linked
     .slice(0, CARDS_PER_REPLY)
     .map((app) => (

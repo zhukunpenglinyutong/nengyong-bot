@@ -4,16 +4,16 @@ import type { OfferedSkill, SkillOffer } from '../../shared/skill'
 import { strings } from '../../shared/strings'
 import { BotAvatar } from '../bot/BotAvatar'
 import { ipcErrorMessage } from '../ipcErrorMessage'
+import { useNavigation } from '../NavigationContext'
 import { Button, PrimaryButton } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { sourceLabel } from './sourceLabel'
 
 interface Props {
   offer: SkillOffer
-  installed: string[] | null // the answer the chat has recorded: the skills installed, none when turned down; null: none yet
+  botName: string // whose chat or panel the card is in
   forBot?: Bot // the bot it goes to, when that is not the one whose chat this is
   onAnswer?: (names: string[]) => Promise<void> // absent where installing is not decided (a device): the card says where it is
-  onViewFiles: (name: string) => void
 }
 
 const SCRIPTS_SHOWN = 5 // the rest are one click away, in the files dialog
@@ -25,14 +25,15 @@ type Answer = { kind: 'idle' } | { kind: 'sending'; names: string[] } | { kind: 
  * collection) come as a list to tick, all ticked at first. Only the user's click installs; once answered, the card
  * folds into one line.
  */
-export function SkillOfferCard({ offer, installed, forBot, onAnswer, onViewFiles }: Props) {
+export function SkillOfferCard({ offer, botName, forBot, onAnswer }: Props) {
   const words = strings().skills.offer
+  const { openSkillFiles } = useNavigation()
   const [answer, setAnswer] = useState<Answer>({ kind: 'idle' })
   const [chosen, setChosen] = useState(() => offer.skills.map((skill) => skill.name))
   const [error, setError] = useState<string | null>(null)
-  // the answer reaches the chat with the bot's next turn, which may wait for the running one: until then the click says it
-  const answered = installed ?? (answer.kind === 'sent' ? answer.names : null)
-  if (answered !== null) return <AnsweredLine offer={offer} installed={answered} forBot={forBot} />
+  if (answer.kind === 'sent') return <AnsweredLine offer={offer} installed={answer.names} forBot={forBot} />
+  const viewFiles = (name: string) =>
+    openSkillFiles({ ref: { kind: 'offer', offer: offer.offer, name }, botName: forBot?.name ?? botName })
   const send = async (names: string[]) => {
     if (!onAnswer) return
     setAnswer({ kind: 'sending', names })
@@ -60,7 +61,7 @@ export function SkillOfferCard({ offer, installed, forBot, onAnswer, onViewFiles
         {single ? (
           <OneSkill skill={single} />
         ) : (
-          <SkillChecklist skills={offer.skills} chosen={chosen} onChange={setChosen} onViewFiles={onViewFiles} />
+          <SkillChecklist skills={offer.skills} chosen={chosen} onChange={setChosen} onViewFiles={viewFiles} />
         )}
         {offer.skipped.length > 0 && <SkippedList skipped={offer.skipped} />}
         {error && (
@@ -72,7 +73,7 @@ export function SkillOfferCard({ offer, installed, forBot, onAnswer, onViewFiles
           {single ? (
             <button
               type="button"
-              onClick={() => onViewFiles(single.name)}
+              onClick={() => viewFiles(single.name)}
               className="-ml-1 flex h-8 items-center gap-1.5 rounded-md px-1 text-sm text-soft"
             >
               <Icon name="file" size={15} />

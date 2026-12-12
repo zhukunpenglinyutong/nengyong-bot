@@ -7,12 +7,14 @@ import type { SidebarState } from '../shared/sidebar'
 import { EMPTY_THREAD, harnessState } from './harnessState'
 import type { Tasks } from './TasksContext'
 import { ipcErrorMessage } from './ipcErrorMessage'
+import type { Drafts } from './chat/drafts'
 import { createStreamedReplies } from './chat/streamedReplies'
 import { earlierInSession } from './task/earlierInSession'
 import { strings } from '../shared/strings'
 
 interface Options {
   activeId: string
+  drafts: Drafts
   sidebar: SidebarState
   canSave: boolean // false until the onboarding has hired: quitting before that brings it back
   isDebug: boolean // the harness reports contexts and runs only while it is on
@@ -33,7 +35,9 @@ export function useHarness(bridge: NengyongBotBridge, options: Options) {
   const [limits, setLimits] = useState(DEFAULT_LIMITS)
   const [isOkrOn, setIsOkrOn] = useState(false)
   const [streamedReplies] = useState(createStreamedReplies)
-  const loaded = useRef(new Set<string>())
+  const preparing = useRef(new Map<string, Promise<void>>())
+  const pendingQuotes = useRef(new Set<{ botId: string; seq: number }>())
+  const historyReads = useRef(new Map<string, Set<number> | null>()) // deletions during the read; null once loaded
   const processReads = useRef(new Set<string>()) // the tasks whose process was read: the open ones and those they continue
   // by botId#seq, the last ignoreAsk call: the next one waits for it, so an undo never reaches the harness before the ignore
   const ignoreCalls = useRef(new Map<string, Promise<boolean>>())
@@ -53,6 +57,16 @@ export function useHarness(bridge: NengyongBotBridge, options: Options) {
       case 'entry':
         options.onEntry(event.botId, event.entry, threads[event.botId]?.entries ?? [])
         return dispatch(event)
+      case 'deleted': {
+        const deleted = historyReads.current.get(event.botId)
+        if (deleted) for (const seq of event.seqs) deleted.add(seq)
+        const quote = options.drafts.of(event.botId).quote
+        if (quote && event.seqs.includes(quote.seq)) options.drafts.edit(event.botId, () => ({ quote: null }))
+        for (const pending of pendingQuotes.current) {
+          if (pending.botId === event.botId && event.seqs.includes(pending.seq)) pendingQuotes.current.delete(pending)
+        }
+        return dispatch(event)
+      }
       case 'trace':
         options.onTrace(
           event.botId,
@@ -120,12 +134,17 @@ export function useHarness(bridge: NengyongBotBridge, options: Options) {
 
   useEffect(() => {
     const botId = options.activeId
-    if (loaded.current.has(botId)) return
-    loaded.current.add(botId)
+    if (historyReads.current.has(botId)) return
+    const deleted = new Set<number>()
+    historyReads.current.set(botId, deleted)
     Promise.all([bridge.history(botId), bridge.panel(botId)]).then(
-      ([entries, panel]) => dispatch({ kind: 'loaded', botId, entries, panel }),
+      ([entries, panel]) => {
+        historyReads.current.set(botId, null)
+        const visible = deleted.size ? entries.filter((entry) => !deleted.has(entry.seq)) : entries
+        dispatch({ kind: 'loaded', botId, entries: visible, panel })
+      },
       (error) => {
-        loaded.current.delete(botId)
+        historyReads.current.delete(botId)
         report(strings().app.failures.readChat, error)
       },
     )
@@ -246,10 +265,9 @@ export function useHarness(bridge: NengyongBotBridge, options: Options) {
       readProcesses(botId, [...(task ? earlierInSession(tasks, task).map(({ id }) => id) : []), taskId])
     },
     deleteMessages(botId: string, seqs: number[]) {
-      bridge.deleteMessages(botId, seqs).then(
-        () => dispatch({ kind: 'deleted', botId, seqs }),
-        (error) => dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.delete, error) }),
-      )
+      bridge
+        .deleteMessages(botId, seqs)
+        .catch((error) => dispatch({ kind: 'error', botId, message: failureOf(strings().app.failures.delete, error) }))
     },
     /**
      * False once it failed, and the thread says why. Taking an ignore back shows the ask waiting again at once; the
@@ -278,10 +296,25 @@ export function useHarness(bridge: NengyongBotBridge, options: Options) {
         dispatch({ kind: 'error', botId, message: refusal })
         return false
       }
-      dispatch({ kind: 'sent', botId })
-      Promise.all(files.map(async (file) => ({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) })))
-        .then((attachments) => bridge.send(botId, text, attachments, quoteSeq, miniAppId))
-        .catch((error) => dispatch({ kind: 'error', botId, message: ipcErrorMessage(error) }))
+      dispatch({ kind: 'sent', botId, quoteSeq })
+      const quote = quoteSeq === null ? null : { botId, seq: quoteSeq }
+      if (quote) pendingQuotes.current.add(quote)
+      const fail = (error: unknown) =>
+        dispatch({ kind: 'send-failed', botId, quoteSeq, message: ipcErrorMessage(error) })
+      const ready = (preparing.current.get(botId) ?? Promise.resolve())
+        .then(async () => {
+          const attachments = await Promise.all(
+            files.map(async (file) => ({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) })),
+          )
+          const seq = quote && pendingQuotes.current.has(quote) ? quote.seq : null
+          bridge.send(botId, text, attachments, seq, miniAppId).catch(fail)
+        })
+        .catch(fail)
+      preparing.current.set(botId, ready)
+      ready.then(() => {
+        if (quote) pendingQuotes.current.delete(quote)
+        if (preparing.current.get(botId) === ready) preparing.current.delete(botId)
+      })
       return true
     },
   }

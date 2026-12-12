@@ -5,6 +5,8 @@ import path from 'node:path'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { createCodingAgents } from './codingAgents'
 
+vi.mock('./loginShellEnv', () => ({ loginShellEnv: async () => undefined, rereadLoginShellEnv: async () => undefined }))
+
 const FAKE_CLAUDE = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "2.1.336 (Claude Code)"; exit 0; }
 prompt=$(cat)
@@ -46,7 +48,6 @@ beforeAll(() => {
   fs.mkdirSync(home)
   fs.writeFileSync(path.join(bin, 'claude'), FAKE_CLAUDE, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'kimi'), FAKE_KIMI, { mode: 0o755 })
-  vi.stubEnv('SHELL', '/bin/sh') // the user's own login shell may take seconds to start
   vi.stubEnv('PATH', `${bin}:/usr/bin:/bin`)
   agents = createCodingAgents({ home, isExistingUser: true })
 })
@@ -190,6 +191,43 @@ it('refuses to run a coding agent the user did not add', async () => {
 
 it('refuses to add a coding agent it does not know', () => {
   expect(() => agents.setAdded('vim', true)).toThrow()
+})
+
+it('does not enable all coding agents when an existing user has a broken selection file', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-agents-home-'))
+  const file = path.join(folder, 'coding-agents.json')
+  fs.writeFileSync(file, '{')
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const reopened = createCodingAgents({ home: folder, isExistingUser: true })
+    expect(await reopened.found()).toEqual([])
+    expect(reopened.installed()).toEqual([])
+    expect(fs.readFileSync(file, 'utf8')).toBe('{')
+  } finally {
+    log.mockRestore()
+  }
+})
+
+it('keeps the previous coding agents in memory and on disk after a partial write', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-agents-home-'))
+  const fresh = createCodingAgents({ home: folder, isExistingUser: false })
+  await fresh.setAdded('kimi', true)
+  const previous = await fresh.found()
+  const write = fs.writeFileSync
+  const partial = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((file) => {
+    write(file, '{')
+    throw new Error('disk full')
+  })
+  try {
+    expect(() => fresh.setAdded('claude', true)).toThrow('disk full')
+  } finally {
+    partial.mockRestore()
+  }
+  expect(await fresh.found()).toEqual(previous)
+  expect(fresh.installed()).toEqual(previous)
+  const reopened = createCodingAgents({ home: folder, isExistingUser: true })
+  expect(await reopened.found()).toEqual(previous)
+  expect(fs.readdirSync(folder)).toEqual(['coding-agents.json'])
 })
 
 it('finds an agent installed after it started once the 连接器 page looks again', async () => {

@@ -27,7 +27,7 @@ interface DataFile {
 }
 
 /** The hashes of files read before, by absolute path: unchanged files are not read again. */
-export type HashCache = Map<string, { bytes: number; modifiedAt: number; hash: string }>
+export type HashCache = Map<string, { fingerprint: string; hash: string }>
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/)
 
@@ -91,9 +91,10 @@ export async function collectFiles(
       if (!entry.isFile()) continue
       const file = path.join(entry.parentPath, entry.name)
       const stat = await fs.promises.stat(file)
+      const fingerprint = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
       const known = hashes.get(file)
-      const hash = known?.bytes === stat.size && known.modifiedAt === stat.mtimeMs ? known.hash : await hashOf(file)
-      hashes.set(file, { bytes: stat.size, modifiedAt: stat.mtimeMs, hash })
+      const hash = known?.fingerprint === fingerprint ? known.hash : await hashOf(file)
+      hashes.set(file, { fingerprint, hash })
       described.push({ path: path.relative(dataDir, file).split(path.sep).join('/'), file, hash, bytes: stat.size })
     }
   }
@@ -122,7 +123,11 @@ export async function writeSnapshot(
   try {
     for (const [index, [name, file]] of missing.entries()) {
       const encoded = path.join(workDir, name)
-      await codec.encode(file.file, encoded)
+      const hash = crypto.createHash('sha256')
+      const source = fs.createReadStream(file.file)
+      source.on('data', (chunk) => hash.update(chunk))
+      await codec.encode(source, encoded)
+      if (hash.digest('hex') !== file.hash) throw new Error(strings().backup.errors.fileChanged(file.path))
       await store.upload(`blobs/${name}`, encoded)
       await fs.promises.rm(encoded, { force: true })
       stored.add(name)

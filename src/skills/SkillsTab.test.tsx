@@ -150,6 +150,18 @@ it('installs a skill only once the user says yes on the card the island opens on
   expect((await openCollection(user, 'anthropics/skills')).getByRole('button', { name: /xlsx/ })).toBeInTheDocument()
 })
 
+it('previews the chosen skill in the upload without installing it', async () => {
+  const { user } = await openSkills(/Bug 反馈整理/)
+  await pickUpload(user, '技能文件夹')
+  const preview = await within(panel()).findByRole('button', { name: '查看 pdf 的文件' })
+  await settle(() => user.click(preview))
+  const files = within(screen.getByRole('dialog', { name: 'pdf 的文件' }))
+  expect(files.getByText('还没装 · 装给Bug 反馈整理')).toBeInTheDocument()
+  expect(files.getByRole('button', { name: /fill_fillable_fields\.py/ })).toBeInTheDocument()
+  await user.click(files.getByRole('button', { name: '关闭' }))
+  expect(await within(panel()).findByRole('button', { name: '装上 4 个' })).toBeEnabled()
+})
+
 it('uploads skills from this computer: one card in the panel, the ticked ones installed, nothing in the chat', async () => {
   const { user } = await openSkills(/Bug 反馈整理/)
   await pickUpload(user, '技能文件夹')

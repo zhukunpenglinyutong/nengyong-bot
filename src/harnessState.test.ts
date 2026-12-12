@@ -54,7 +54,7 @@ it('tracks progress only while a turn is running', () => {
 it('shows an error until the next message is sent', () => {
   const failed = run([{ kind: 'error', botId: 'chief', message: '余额不足' }])
   expect(failed.chief.error).toBe('余额不足')
-  expect(run([{ kind: 'sent', botId: 'chief' }], failed).chief.error).toBeUndefined()
+  expect(run([{ kind: 'sent', botId: 'chief', quoteSeq: null }], failed).chief.error).toBeUndefined()
 })
 
 it('drops the error of the last turn once the next one starts, even one a task result started', () => {
@@ -70,6 +70,49 @@ it('shows the messages waiting for the next turn, replacing the list each time',
   ])
   expect(waiting.chief.queued).toEqual(['B', 'C'])
   expect(run([{ kind: 'queued', botId: 'chief', texts: [] }], waiting).chief.queued).toEqual([])
+})
+
+it('hides a queued answer only in its own chat until the matching reply is recorded', () => {
+  const waiting = run([
+    { kind: 'sent', botId: 'chief', quoteSeq: 1 },
+    { kind: 'sent', botId: 'chief', quoteSeq: 2 },
+    { kind: 'queued', botId: 'chief', texts: ['好', '行'] },
+    {
+      kind: 'entry',
+      botId: 'flow',
+      entry: { kind: 'user', seq: 3, at: 3, text: '好', quote: { seq: 1, text: '订吗' } },
+    },
+  ])
+  expect(waiting.chief.answering).toEqual([1, 2])
+  const answered = run(
+    [
+      {
+        kind: 'entry',
+        botId: 'chief',
+        entry: { kind: 'user', seq: 3, at: 3, text: '好', quote: { seq: 1, text: '订吗' } },
+      },
+      { kind: 'deleted', botId: 'chief', seqs: [3], count: 2, preview: { reply: '', lastAt: 2 } },
+    ],
+    waiting,
+  )
+  expect(answered.chief.answering).toEqual([2])
+})
+
+it('allows a question to be answered again if the turn failed before recording the reply', () => {
+  const state = run([
+    { kind: 'sent', botId: 'chief', quoteSeq: 1 },
+    { kind: 'error', botId: 'chief', code: 'no-key', message: '没有模型' },
+  ])
+  expect(state.chief.answering).toEqual([])
+})
+
+it('releases only the failed reply when another question is still queued', () => {
+  const state = run([
+    { kind: 'sent', botId: 'chief', quoteSeq: 1 },
+    { kind: 'sent', botId: 'chief', quoteSeq: 2 },
+    { kind: 'send-failed', botId: 'chief', quoteSeq: 2, message: '发送失败' },
+  ])
+  expect(state.chief).toMatchObject({ answering: [1], error: '发送失败' })
 })
 
 it('merges loaded history with entries that arrived while it was loading', () => {
@@ -89,6 +132,25 @@ it('merges loaded history with entries that arrived while it was loading', () =>
   ])
   expect(state.chief.entries.map((entry) => entry.seq)).toEqual([1, 2, 3])
   expect(state.chief.panel).toEqual(panel)
+})
+
+it('appends across gaps without changing the loaded history and keeps late or repeated entries in order', () => {
+  const first = run([{ kind: 'entry', botId: 'chief', entry: reply(5, 'c') }])
+  const loaded = run(
+    [{ kind: 'loaded', botId: 'chief', entries: [user(1, 'a'), reply(5, 'c')], panel: first.chief.panel }],
+    first,
+  )
+  const appended = run([{ kind: 'entry', botId: 'chief', entry: user(9, 'd') }], loaded)
+  const caughtUp = run(
+    [
+      { kind: 'entry', botId: 'chief', entry: user(9, 'd') },
+      { kind: 'entry', botId: 'chief', entry: reply(3, 'b') },
+    ],
+    appended,
+  )
+  expect(loaded.chief.entries.map((entry) => entry.seq)).toEqual([1, 5])
+  expect(appended.chief.entries.map((entry) => entry.seq)).toEqual([1, 5, 9])
+  expect(caughtUp.chief.entries.map((entry) => entry.seq)).toEqual([1, 3, 5, 9])
 })
 
 it('keeps panel changes that arrived while the history was loading over the loaded panel', () => {
@@ -353,15 +415,27 @@ it('keeps the chat run while older task runs make way for newer ones', () => {
   expect(state.chief.traces.map((known) => known.id)).toEqual(['t6', 't5', 't4', 't3', 't2', 'chief'])
 })
 
-it('drops deleted messages and falls back to the last reply left as the preview', () => {
+it('updates the chat and sidebar together when a reply is deleted on any device', () => {
   const state = run([
     { kind: 'entry', botId: 'chief', entry: user(1, 'a') },
     { kind: 'entry', botId: 'chief', entry: reply(2, 'b') },
     { kind: 'entry', botId: 'chief', entry: reply(3, 'c') },
-    { kind: 'deleted', botId: 'chief', seqs: [1, 3] },
+    { kind: 'sent', botId: 'chief', quoteSeq: 2 },
+    { kind: 'sent', botId: 'chief', quoteSeq: 3 },
+    { kind: 'decisions', botId: 'chief', count: 0 },
+    { kind: 'deleted', botId: 'chief', seqs: [1, 3], count: 1, preview: { reply: 'b', lastAt: 2 } },
+    { kind: 'decision-counts', counts: { chief: 0 } },
   ])
   expect(state.chief.entries.map((entry) => entry.seq)).toEqual([2])
-  expect(state.chief.preview).toBe('b')
+  expect(state.chief).toMatchObject({ preview: 'b', lastAt: 2, decisions: 1, answering: [2] })
+})
+
+it('keeps a chat empty when a preview read before the deletion arrives late', () => {
+  const state = run([
+    { kind: 'deleted', botId: 'chief', seqs: [1], count: 0, preview: { reply: '', lastAt: null } },
+    { kind: 'previews', previews: { chief: { reply: '旧回复', lastAt: 1 } } },
+  ])
+  expect(state.chief).toMatchObject({ preview: '', lastAt: null })
 })
 
 it('drops the record of an ignored ask once the user takes the ignore back', () => {

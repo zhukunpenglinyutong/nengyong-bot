@@ -98,33 +98,47 @@ export function createHarness(options: HarnessOptions) {
   ): Promise<Compaction> {
     const bot = store.get().bots[botId]
     const { keepRecent, compactAbove } = recentWindow()
-    const pending = store.range(botId, bot.summarizedUpTo + 1)
-    const old = pending.slice(0, -keepRecent)
-    const lastFolded = old.at(-1)
+    const pending = store.seqsAfter(botId, bot.summarizedUpTo)
     const skipped = { pending: pending.length, threshold: compactAbove, folded: 0 }
-    if (pending.length <= compactAbove || !lastFolded) return skipped
-    const lines = old.map((entry) => lineOf(entry, bot.name))
-    const { text, usage } = await generateText({
-      model,
-      system: SUMMARY_INSTRUCTIONS[currentLanguage()],
-      prompt: [bot.summary && `已有摘要：\n${bot.summary}`, `新增对话：\n${lines.join('\n')}`]
-        .filter(Boolean)
-        .join('\n\n'),
-      headers: sessionHeaders(botId),
-      abortSignal,
-    })
-    const counted = usageOf(usage)
-    if (counted)
-      store.addUsage({ at: Date.now(), runId, transcriptId: botId, botId, model: modelIdOf(model), ...counted })
-    store.updateBot(botId, { summary: text.trim(), summarizedUpTo: lastFolded.seq })
-    return { ...skipped, folded: old.length }
+    if (pending.length <= compactAbove) return skipped
+    const folded = pending.length - keepRecent
+    let summary = bot.summary
+    for (let start = 0; start < folded; start += compactAbove) {
+      const through = pending[Math.min(start + compactAbove, folded) - 1]
+      const deletions = store.deletedThrough(botId, through)
+      const lines = store.range(botId, pending[start], through).map((entry) => lineOf(entry, bot.name))
+      if (!lines.length) continue
+      const { text, usage, finishReason, rawFinishReason } = await generateText({
+        model,
+        system: SUMMARY_INSTRUCTIONS[currentLanguage()],
+        prompt: [summary && `已有摘要：\n${summary}`, `新增对话：\n${lines.join('\n')}`].filter(Boolean).join('\n\n'),
+        headers: sessionHeaders(botId),
+        abortSignal,
+        timeout: limits().modelSilenceSeconds * 1000,
+      })
+      abortSignal.throwIfAborted()
+      const counted = usageOf(usage)
+      if (counted)
+        store.addUsage({ at: Date.now(), runId, transcriptId: botId, botId, model: modelIdOf(model), ...counted })
+      if (store.deletedThrough(botId, through) !== deletions) return compact(botId, model, runId, abortSignal)
+      const complete = finishReason === 'stop' || (finishReason === 'other' && !rawFinishReason)
+      if (!text.trim() || !complete) throw new Error(strings().harness.chat.summaryFailed)
+      summary = text.trim()
+      store.updateBot(botId, { summary, summarizedUpTo: through, summarizedDeletions: deletions })
+    }
+    return { ...skipped, folded }
+  }
+
+  function withoutDeletedQuote<T extends EntryInput>(botId: string, input: T): T {
+    if (input.kind !== 'user' || !input.quote || !store.wasDeleted(botId, input.quote.seq)) return input
+    return { ...input, quote: undefined }
   }
 
   /** What a chat turn of this bot sends the model, built from the store as it is now. */
   function chatInput(botId: string) {
     const state = store.get()
     const bot = state.bots[botId]
-    const entries = store.range(botId, bot.summarizedUpTo + 1)
+    const entries = store.range(botId, bot.summarizedUpTo + 1).map((entry) => withoutDeletedQuote(botId, entry))
     const current = limits()
     const tasksOfBot = store.tasksRequestedBy(botId, RECENT_TASKS + current.endedTasksShown)
     const main = modelName(getModel())
@@ -167,11 +181,12 @@ export function createHarness(options: HarnessOptions) {
   /** One turn: record the inputs, let the model work with tools, and stream every paragraph it writes as its own message. */
   async function run(botId: string, inputs: EntryInput[]) {
     const main = getModel()
-    if (!main) throw new NoKeyError()
     const brain = store.get().bots[botId]
     if (!brain) throw new Error(strings().harness.unknownBot(botId))
-    const read = inputs.map((input) => store.append(botId, input))
+    const record = main ? inputs : inputs.filter((input) => input.kind === 'task-result')
+    const read = record.map((input) => store.append(botId, withoutDeletedQuote(botId, input)))
     for (const entry of read) emit({ kind: 'entry', botId, entry })
+    if (!main) throw new NoKeyError()
     const runId = newId('run')
     emit({ kind: 'busy', botId, busy: true, runId })
     const stop = new AbortController()
@@ -334,14 +349,15 @@ export function createHarness(options: HarnessOptions) {
       const bot = store.get().bots[botId]
       if (!bot) throw new Error(strings().harness.unknownBot(botId))
       if (store.get().roster.includes(botId)) throw new Error(strings().harness.botNotDismissed)
+      const folders = bot.miniApps.map((app) => workspace.resolve(miniAppFolder(app.id)))
+      store.deleteBot(botId, () => {
+        for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true })
+        options.skills.removeBot(botId)
+      })
       replies.get(botId)?.stop.abort()
       batches.delete(botId)
-      tasks.stopBot(botId)
+      tasks.stopDeleted()
       tokensPerChar.delete(botId)
-      for (const app of bot.miniApps)
-        fs.rmSync(workspace.resolve(miniAppFolder(app.id)), { recursive: true, force: true })
-      options.skills.removeBot(botId)
-      store.deleteBot(botId)
     },
     startWaitingTasks: tasks.startWaiting,
     stopAllTasks: tasks.stopAll,
@@ -355,6 +371,9 @@ export function createHarness(options: HarnessOptions) {
      * card shows it from then on, whatever becomes of that turn, in which the bot reads it and says so.
      */
     answerSkillOffer(botId: string, offer: string, names: string[]) {
+      const card = store.chatOffer(botId, offer)
+      if (card?.ask.kind !== 'skill' || card.status === 'expired') throw new Error(strings().harness.skills.offerGone)
+      if (card.status !== 'pending') throw new Error(strings().harness.askNotWaiting)
       const answered = options.skills.answer(botId, offer, names)
       const entry = store.append(botId, { kind: 'skill-answer', offer, ...answered })
       emit({ kind: 'entry', botId, entry })
@@ -370,6 +389,11 @@ export function createHarness(options: HarnessOptions) {
       void wake(botId)
     },
     setDutyReview: (botId: string, isOn: boolean) => setReview(store, emit, botId, isOn),
+    deleteMessages(botId: string, seqs: number[]) {
+      if (!store.get().roster.includes(botId)) throw new Error(strings().harness.unknownBot(botId))
+      store.deleteMessages(botId, seqs)
+      emit({ kind: 'deleted', botId, seqs, count: store.decisionCount(botId), preview: store.preview(botId) })
+    },
     /**
      * The user lets an ask in this bot's chat go without answering it: it stops waiting, and the bot reads that at its
      * next turn, it is not woken for it. isIgnored false takes that back.

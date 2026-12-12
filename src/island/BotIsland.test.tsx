@@ -121,6 +121,7 @@ function islandOf(props: Partial<ComponentProps<typeof BotIsland>> = {}) {
 function island(props: Partial<ComponentProps<typeof BotIsland>> = {}, navigation: Partial<Navigation> = {}) {
   const value = {
     openBot: vi.fn(),
+    openMessage: vi.fn(),
     openFlow: vi.fn(),
     openFlows: vi.fn(),
     openDuty: vi.fn(),

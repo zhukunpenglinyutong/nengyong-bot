@@ -33,6 +33,7 @@ import { demoConnectors } from './demoConnectors'
 import { demoContext, demoTraces } from './demoDebug'
 import { DEMO_MINI_APP_FILES } from './demoMiniApps'
 import { DEMO_PROCESSES } from './demoProcesses'
+import { demoSearchChats } from './demoSearch'
 import { DEMO_SKILL_FILES, demoOffer, demoSkills, demoUpload } from './demoSkills'
 import { demoUsage } from './demoUsage'
 import { pendingDecisions, quotedText } from '../../shared/decisions'
@@ -91,6 +92,10 @@ export function createDemoBridge(): NengyongBotBridge {
   let isOkrOn = true // the demo shows a duty with its OKR
   const stopped = new Set<string>() // run ids of the replies the user stopped before they were written
   const emit = (event: HarnessEvent) => listeners.forEach((listener) => listener(event))
+  const previewOf = (entries: Entry[]) => {
+    const last = entries.findLast((entry) => entry.kind === 'bot')
+    return { reply: last?.text ?? '', lastAt: entries.at(-1)?.at ?? null }
+  }
   const append = (botId: string, said: Said) => {
     const known = transcripts.get(botId) ?? []
     const entry: Entry = { ...said, seq: (known.at(-1)?.seq ?? 0) + 1, at: Date.now() }
@@ -269,19 +274,19 @@ export function createDemoBridge(): NengyongBotBridge {
     },
     miniAppHtml: async (_botId, miniAppId, version) => pageOf(miniAppId, version),
     history: async (botId) => transcripts.get(botId) ?? [],
-    deleteMessages: async (botId, seqs) => {
-      transcripts.set(
-        botId,
-        (transcripts.get(botId) ?? []).filter((entry) => !seqs.includes(entry.seq)),
-      )
-    },
-    previews: async () =>
-      Object.fromEntries(
-        [...transcripts].map(([botId, entries]) => {
-          const last = entries.findLast((entry) => entry.kind === 'bot')
-          return [botId, { reply: last?.kind === 'bot' ? last.text : '', lastAt: entries.at(-1)?.at ?? null }]
-        }),
+    searchChats: async (request) =>
+      demoSearchChats(
+        transcripts,
+        request,
+        sidebar?.bots.map((bot) => bot.id),
       ),
+    deleteMessages: async (botId, seqs) => {
+      const deleted = new Set(seqs)
+      const kept = (transcripts.get(botId) ?? []).filter((entry) => !deleted.has(entry.seq))
+      transcripts.set(botId, kept)
+      emit({ kind: 'deleted', botId, seqs, count: pendingDecisions(kept, Date.now()).length, preview: previewOf(kept) })
+    },
+    previews: async () => Object.fromEntries([...transcripts].map(([id, entries]) => [id, previewOf(entries)])),
     panel: async (botId) => ({ ...(panels.get(botId) ?? EMPTY_PANEL), skills: skillsOf(botId) }),
     decisionCounts: async () =>
       Object.fromEntries(

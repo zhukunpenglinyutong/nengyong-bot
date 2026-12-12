@@ -4,7 +4,6 @@ import type { SkillView } from '../../shared/skill'
 import { strings } from '../../shared/strings'
 import { BotAvatar } from '../bot/BotAvatar'
 import { PanelAddRow, PanelEmpty } from '../bot/PanelCard'
-import { useNavigation } from '../NavigationContext'
 import { Collapsible } from '../ui/Collapsible'
 import { Icon } from '../ui/Icon'
 import { useFlash } from '../ui/useFlash'
@@ -126,7 +125,6 @@ function TeamSkills({ bots, skills, expanded, onToggle, onRemove }: TeamProps) {
 /** What the last upload from this computer found, answered right here; or why it could not be read. */
 function UploadFound({ upload, botName }: { upload: SkillUpload; botName: string }) {
   const { offer, error } = upload
-  const { openSkillFiles } = useNavigation()
   return (
     <>
       {error && (
@@ -139,9 +137,8 @@ function UploadFound({ upload, botName }: { upload: SkillUpload; botName: string
           <SkillOfferCard
             key={offer.offer}
             offer={offer}
-            installed={null}
+            botName={botName}
             onAnswer={(names) => upload.answer(offer.offer, names)}
-            onViewFiles={(name) => openSkillFiles({ ref: { kind: 'offer', offer: offer.offer, name }, name, botName })}
           />
         </section>
       )}

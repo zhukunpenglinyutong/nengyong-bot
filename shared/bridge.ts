@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { AttachmentFile } from './attachment'
 import type { BackupSnapshotView, BackupTargetInput, BackupView, SavedBackupTarget } from './backup'
 import { Bot, type NewBot, type SectionByName } from './bot'
+import type { ChatSearchRequest, ChatSearchResult } from './chatSearch'
 import type { ContextView, Trace } from './debug'
 import type { DevicesView, PairingRequest } from './devices'
 import type { Duty } from './duty'
@@ -39,6 +40,7 @@ export interface NengyongBotBridge {
   deleteMiniApp: (botId: string, miniAppId: string) => Promise<void> // its versions and data too
   miniAppHtml: (botId: string, miniAppId: string, version: number) => Promise<string> // one file that runs offline, to export
   history: (botId: string) => Promise<Entry[]>
+  searchChats: (request: ChatSearchRequest) => Promise<ChatSearchResult> // user and bot messages across active roster bots
   deleteMessages: (botId: string, seqs: number[]) => Promise<void> // user and bot messages of its chat; gone from every read, the model's included
   previews: () => Promise<Record<string, Preview>> // of every bot, for the sidebar before its chat is read
   panel: (botId: string) => Promise<PanelData> // the right-hand panel of one bot
@@ -136,6 +138,20 @@ const stamp = { seq: z.number(), at: z.number() }
 export const Quote = z.object({ seq: z.number(), text: z.string() })
 export type Quote = z.infer<typeof Quote>
 
+/** What a task hands back to the chat that started it, before the chat assigns its seq and time. */
+export const TaskResult = z.object({
+  kind: z.literal('task-result'),
+  isRoutine: z.boolean().optional(),
+  taskId: z.string(),
+  title: z.string(),
+  status: z.enum(['done', 'failed']),
+  text: z.string(),
+  flowId: z.string().optional(), // the flow of this chat's bot the task followed
+  model: z.string().optional(), // what it ran on, absent on results from before it was recorded
+  fallbackFrom: z.string().optional(), // as on a bot entry
+})
+export type TaskResult = z.infer<typeof TaskResult>
+
 /** One record of a transcript: a bot's chat or a task's run. Append-only. */
 export const Entry = z.discriminatedUnion('kind', [
   z.object({
@@ -161,17 +177,7 @@ export const Entry = z.discriminatedUnion('kind', [
   }),
   z.object({ ...stamp, kind: z.literal('from-bot'), from: z.string(), text: z.string() }), // a task's brief; in older chats, a request from another bot
   z.object({ ...stamp, kind: z.literal('routine'), name: z.string(), text: z.string() }),
-  z.object({
-    ...stamp,
-    kind: z.literal('task-result'),
-    taskId: z.string(),
-    title: z.string(),
-    status: z.enum(['done', 'failed']),
-    text: z.string(),
-    flowId: z.string().optional(), // the flow of this chat's bot the task followed
-    model: z.string().optional(), // what it ran on, absent on results from before it was recorded
-    fallbackFrom: z.string().optional(), // as on a bot entry
-  }), // what a task handed back to the chat of the bot that started it
+  TaskResult.extend(stamp),
   // the user's answer to an install card in this chat: the skills ticked, installed on `botId`; none when turned down
   z.object({
     ...stamp,
@@ -212,6 +218,7 @@ export type Activity = { kind: 'thinking' } | { kind: 'typing' } | { kind: 'tool
 
 export type HarnessEvent =
   | { kind: 'entry'; botId: string; entry: Entry }
+  | { kind: 'deleted'; botId: string; seqs: number[]; count: number; preview: Preview }
   | { kind: 'streaming'; botId: string; text: string } // the message being streamed right now ('' clears it)
   | { kind: 'busy'; botId: string; busy: boolean; runId: string } // runId: the turn starting or ending, which stopReply names
   | { kind: 'queued'; botId: string; texts: string[] } // user messages waiting for the running turn to end; [] once read

@@ -30,6 +30,8 @@ export const main: Strings['main'] = {
     importInUse: 'Cannot import the data folder in use right now',
     noData: (file) => `This folder has no Nengyong Bot data (${file})`,
     importFailed: (reason) => `Importing failed; the data is unchanged: ${reason}`,
+    importRollbackFailed: (kept, reason) =>
+      `Import failed and the original data could not be put back (${reason}). Your original data is in ${kept}.`,
     copyFailed: (reason) => `Copying the data failed: ${reason}`,
   },
   dataLeftApp: {

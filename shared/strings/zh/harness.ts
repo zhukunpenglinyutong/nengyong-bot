@@ -8,6 +8,7 @@ export const harness = {
     attachment: '（附件）',
     traceTitle: '聊天',
     quoteMissing: '要回复的那条消息不在这段聊天里',
+    summaryFailed: '模型没有返回完整的聊天摘要，原记录已保留。请重试，或换个主模型',
     noModel: '未设置',
     outOfSteps: (maxSteps: number) => `这一轮用完了 ${maxSteps} 步还没做完，回复可能没写完。跟它说「继续」就能接着做`,
   },

@@ -9,6 +9,7 @@ import { useNow } from '../ui/useNow'
 import { botStatusOf } from './botStatus'
 import { StatusAvatar } from './StatusAvatar'
 import { StatusLine } from './StatusLine'
+import { UnreadBadge } from './UnreadBadge'
 import { strings } from '../../shared/strings'
 
 interface Props {
@@ -85,10 +86,16 @@ function BotRow({ bot, thread, seenAt, unread, now, onOpen }: RowProps) {
     >
       <StatusAvatar bot={bot} size={44} dotSize={15} status={status} />
       <span className="flex min-w-0 flex-1 flex-col leading-[1.4]">
-        <span data-unread={unread > 0 || undefined} className="truncate text-base data-unread:font-semibold">
-          {bot.name}
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            data-unread={unread > 0 || undefined}
+            className="min-w-0 flex-1 truncate text-base data-unread:font-semibold"
+          >
+            {bot.name}
+          </span>
+          <UnreadBadge count={unread} />
         </span>
-        <StatusLine status={status} preview={thread.preview} unread={unread} now={now} />
+        <StatusLine status={status} now={now} />
       </span>
     </button>
   )

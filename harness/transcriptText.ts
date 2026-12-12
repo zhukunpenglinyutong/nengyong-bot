@@ -40,7 +40,7 @@ export function toMessages(
         return [
           {
             role: 'user',
-            content: `（任务「${e.title}」[${e.taskId}] ${e.status === 'done' ? '完成了' : '失败了'}，这是任务交回的结论，不是用户发的；过程从 ${e.taskId}#1 开始，可以用 read_history 打开）\n${e.text}`,
+            content: `（${e.isRoutine ? '例行任务' : '任务'}「${e.title}」[${e.taskId}] ${e.status === 'done' ? '完成了' : '失败了'}，这是任务交回的结论，不是用户发的；过程从 ${e.taskId}#1 开始，可以用 read_history 打开）\n${e.text}`,
           },
         ]
       case 'skill-answer': {

@@ -25,7 +25,7 @@ it('seals a file so that only the same data key opens it', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codec-'))
   fs.writeFileSync(path.join(dir, 'plain'), '周报内容'.repeat(1000))
   const codec = sealedCodec((await newDataKey('correct horse')).dataKey)
-  await codec.encode(path.join(dir, 'plain'), path.join(dir, 'sealed'))
+  await codec.encode(fs.createReadStream(path.join(dir, 'plain')), path.join(dir, 'sealed'))
   await codec.decode(path.join(dir, 'sealed'), path.join(dir, 'opened'))
   expect(fs.readFileSync(path.join(dir, 'opened'), 'utf8')).toBe('周报内容'.repeat(1000))
   const other = sealedCodec((await newDataKey('correct horse')).dataKey)

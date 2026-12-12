@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./chat/markdown.css";
 
 /* The whole design budget. Tailwind's own colours, font sizes, radii and shadows are cleared first,
    so a class that is not listed here generates nothing instead of quietly adding a new value. */
@@ -20,6 +21,7 @@
   --color-soft: light-dark(#666, #a8a8a8); /* secondary text, icons */
   --color-muted: light-dark(#8a8a8a, #808080); /* auxiliary text */
   --color-accent: #2f6fed;
+  --color-match: light-dark(#ffe066, #f0c43c); /* search match highlighter in chat messages */
   --color-cli: light-dark(#d4541f, #ec7a45); /* a CLI connector's tag */
   --color-danger: #e5242a;
   --color-added: light-dark(#1baf7a, #22c08a); /* a line a version added, in the library's version history */
@@ -180,6 +182,27 @@ body {
 /* the onboarding flies copies of the new team into the sidebar; the real avatars show once they land */
 body:has([data-landing]) [data-sidebar] [data-avatar-of] {
   visibility: hidden;
+}
+
+/* a message jumped to from chat search: warm yellow wash that fades out while matched terms stay highlighted */
+.message-focus-flash {
+  animation: message-focus-flash 2.2s var(--ease-sharp) forwards;
+}
+@keyframes message-focus-flash {
+  0%,
+  25% {
+    background-color: color-mix(in srgb, var(--color-match) 35%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+mark[data-search-match] {
+  background-color: var(--color-match);
+  color: var(--color-black);
+  border-radius: 4px;
+  padding-inline: 2px;
+  box-decoration-break: clone;
 }
 
 /* progress label while a bot works: a light band sweeps across grey text */
