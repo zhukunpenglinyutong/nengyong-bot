@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessEvent } from '../shared/bridge'
-import type { SkillOffer } from '../shared/skill'
+import { SKILL_OFFER_TTL_MS, type SkillOffer } from '../shared/skill'
 import { createSkills } from './skills'
 import { createStore, type Store } from './store'
 
@@ -90,6 +90,45 @@ describe('an install card', () => {
     const offer = await skills.offer('balance', 'balance', folder('pdf'))
     skills.answer('balance', offer.offer, [])
     expect(() => skills.answer('balance', offer.offer, ['pdf'])).toThrow('失效')
+  })
+
+  it('cannot install from a chat record alone after a restart loses the staged files', async () => {
+    const offer = await setup().offer('chief', 'balance', folder('pdf'))
+    store.append('chief', { kind: 'tool', name: 'install_skill', input: {}, output: offer })
+    store.close()
+    store = createStore(path.join(dir, 'nengyongbot.db'))
+    const reopened = setup()
+    expect(store.history('chief')).toMatchObject([{ output: { offer: offer.offer } }])
+    expect(() => reopened.answer('chief', offer.offer, ['pdf'])).toThrow('重新读一次')
+    expect(store.get().bots.balance.skills).toEqual([])
+  })
+
+  it.each([
+    { age: SKILL_OFFER_TTL_MS - 1, isFresh: true },
+    { age: SKILL_OFFER_TTL_MS, isFresh: false },
+    { age: SKILL_OFFER_TTL_MS + 1, isFresh: false },
+  ])('checks the lifetime of chat and upload cards at $age ms', async ({ age, isFresh }) => {
+    const skills = setup()
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      const chat = await skills.offer('balance', 'balance', folder('pdf'))
+      const upload = skills.upload('balance', folder('xlsx'))
+      clock.mockReturnValue(start + age)
+      const answer = () => skills.answer('balance', chat.offer, ['pdf'])
+      const answerUpload = () => skills.answerUpload('balance', upload.offer, ['xlsx'])
+      if (isFresh) {
+        answer()
+        answerUpload()
+        expect(store.get().bots.balance.skills).toHaveLength(2)
+      } else {
+        expect(answer).toThrow('重新读一次')
+        expect(answerUpload).toThrow('重新上传')
+        expect(store.get().bots.balance.skills).toEqual([])
+      }
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('is answered only in the chat it was shown in', async () => {

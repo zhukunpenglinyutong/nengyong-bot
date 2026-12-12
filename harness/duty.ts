@@ -2,7 +2,7 @@ import type { Entry, HarnessEvent } from '../shared/bridge'
 import {
   type Boundary,
   type Duty,
-  DutyOffer,
+  type DutyOffer,
   type DutyPlan,
   type KeyResult,
   latestReport,
@@ -154,15 +154,12 @@ export function answerDutyOffer(
   isReviewOn: boolean | undefined, // undefined while OKR mode is off: the review stays as it is
 ): EntryInput {
   const words = strings().harness.duty
-  const offers = store.toolEntries(chatBotId, 'propose_duty').flatMap((entry) => {
-    const offer = entry.kind === 'tool' ? DutyOffer.safeParse(entry.output).data : undefined
-    return offer ? [offer] : []
-  })
-  const offer = offers.find((candidate) => candidate.offer === offerId)
-  if (!offer) throw new Error(words.offerGone)
-  if (isAnswered(store.history(chatBotId), offerId)) throw new Error(words.answered)
-  if (offers.findLast((candidate) => candidate.botId === offer.botId)?.offer !== offerId)
-    throw new Error(words.replaced)
+  const card = store.chatOffer(chatBotId, offerId)
+  if (card?.ask.kind !== 'duty') throw new Error(words.offerGone)
+  if (card.status === 'answered') throw new Error(words.answered)
+  if (card.status === 'replaced') throw new Error(words.replaced)
+  if (card.status !== 'pending') throw new Error(strings().harness.askNotWaiting)
+  const { offer } = card.ask
   const answer = { kind: 'duty-answer', offer: offerId, botId: offer.botId, isAccepted } as const
   if (!isAccepted) return answer
   const current = brainOf(store, offer.botId).duty
@@ -177,9 +174,6 @@ export function answerDutyOffer(
   if (isReviewOn !== undefined) setReview(store, emit, offer.botId, isReviewOn)
   return answer
 }
-
-const isAnswered = (entries: Entry[], offerId: string) =>
-  entries.some((entry) => entry.kind === 'duty-answer' && entry.offer === offerId)
 
 function withProgress(plan: DutyPlan, current: Duty): DutyPlan {
   const { okr } = plan

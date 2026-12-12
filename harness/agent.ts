@@ -371,6 +371,9 @@ export function createHarness(options: HarnessOptions) {
      * card shows it from then on, whatever becomes of that turn, in which the bot reads it and says so.
      */
     answerSkillOffer(botId: string, offer: string, names: string[]) {
+      const card = store.chatOffer(botId, offer)
+      if (card?.ask.kind !== 'skill' || card.status === 'expired') throw new Error(strings().harness.skills.offerGone)
+      if (card.status !== 'pending') throw new Error(strings().harness.askNotWaiting)
       const answered = options.skills.answer(botId, offer, names)
       const entry = store.append(botId, { kind: 'skill-answer', offer, ...answered })
       emit({ kind: 'entry', botId, entry })

@@ -79,6 +79,14 @@ it('connects Jianguoyun with an app password, then sets the backup password the 
   )
 })
 
+it('keeps a failed backup visible instead of flashing success when the backup command finishes', async () => {
+  const failure = { since: Date.now(), at: Date.now(), message: 'ENOSPC' }
+  const { user } = renderSection({ ...BACKUP, local: { lastAt: null, failure } })
+  await user.click(screen.getByRole('button', { name: '立即备份' }))
+  expect(screen.getByText(/本机没有备份成功/)).toBeInTheDocument()
+  expect(screen.queryByText('备份好了')).not.toBeInTheDocument()
+})
+
 it('says why a cloud place has not backed up, on its row and above', () => {
   const failure = { since: Date.now() - 2 * HOUR_MS, at: Date.now(), message: '账号或密码不对' }
   renderSection({ ...BACKUP, hasPassword: true, targets: [{ ...JIANGUOYUN, status: { lastAt: null, failure } }] })
@@ -94,7 +102,20 @@ it('shows each place waiting its turn while a backup runs', () => {
   })
   expect(screen.getByText('正在备份 · 已完成 1 / 2 个位置')).toBeInTheDocument()
   expect(screen.getByText('排队中')).toBeInTheDocument()
+  expect(screen.getByText('刚刚备份好')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '立即备份' })).toBeDisabled()
+})
+
+it('shows a failed place while the remaining backups are still running', () => {
+  const failure = { since: Date.now(), at: Date.now(), message: 'ENOSPC' }
+  renderSection({
+    ...BACKUP,
+    local: { lastAt: null, failure },
+    targets: [JIANGUOYUN],
+    progress: { kind: 'backup', percents: { local: 100, 'backup-1': 40 } },
+  })
+  expect(screen.queryByText('刚刚备份好')).not.toBeInTheDocument()
+  expect(screen.getByText(/ENOSPC/)).toBeInTheDocument()
 })
 
 it('restores the day picked, from the place picked', async () => {

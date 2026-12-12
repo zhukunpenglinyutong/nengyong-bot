@@ -2593,6 +2593,37 @@ describe('skills', () => {
     expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain('点了「装上」')
   })
 
+  it('rejects a stale skill approval after ignoring the card and accepts it once after undo', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step(undefined, [{ name: 'install_skill', input: { source: skillFolder('pdf'), botId: 'secretary' } }]),
+        step('看一下卡片。'),
+        step('装好了。'),
+      ],
+    })
+    const { store, harness } = setup(model)
+    await harness.send('chief', '给秘书装这个技能')
+    const offer = offerOf(store, 'chief')
+    const [decision] = store.decisions('chief')
+    const approve = () => harness.answerSkillOffer('chief', offer, ['pdf'])
+    harness.ignoreAsk('chief', decision.seq, true)
+    const before = store.history('chief')
+    expect(approve).toThrow('这件事已经不等你决定了')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(model.doStreamCalls).toHaveLength(2)
+    expect(store.history('chief')).toEqual(before)
+    expect(store.get().bots.secretary.skills).toEqual([])
+
+    harness.ignoreAsk('chief', decision.seq, false)
+    approve()
+    expect(approve).toThrow('这件事已经不等你决定了')
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(3))
+    expect(store.get().bots.secretary.skills).toMatchObject([{ name: 'pdf' }])
+    expect(store.history('chief').filter((entry) => entry.kind === 'skill-answer')).toMatchObject([
+      { offer, botId: 'secretary', names: ['pdf'] },
+    ])
+  })
+
   it('lets only the main bot install for another bot', async () => {
     const model = new MockLanguageModelV4({
       doStream: [

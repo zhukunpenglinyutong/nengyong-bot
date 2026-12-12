@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Entry } from './bridge'
 import { DutyOffer } from './duty'
-import { SKILL_OFFER_TTL_MS, SkillOffer } from './skill'
+import { isSkillOfferFresh, SkillOffer } from './skill'
 
 export const MAX_ANSWERS = 4
 
@@ -57,6 +57,17 @@ export interface Decision {
  * come in any order.
  */
 export function pendingDecisions(entries: Entry[], now: number): Decision[] {
+  const { asks, status } = decisionsIn(entries, now)
+  return asks.filter((decision) => status(decision) === 'pending').sort((a, b) => a.seq - b.seq)
+}
+
+export function chatOffer(entries: Entry[], offerId: string, now: number) {
+  const { asks, status } = decisionsIn(entries, now)
+  const card = asks.find(({ ask }) => ask.kind !== 'question' && ask.offer.offer === offerId)
+  return card && { ask: card.ask, status: status(card) }
+}
+
+function decisionsIn(entries: Entry[], now: number) {
   const answered = new Set<string>()
   const ignored = new Set<number>()
   const replied = new Set<number>()
@@ -88,19 +99,20 @@ export function pendingDecisions(entries: Entry[], now: number): Decision[] {
       }
     }
   }
-  return asks
-    .filter(({ seq, at, ask }) => {
-      if (ignored.has(seq)) return false
-      switch (ask.kind) {
-        case 'duty':
-          return !answered.has(ask.offer.offer) && latestDutyCard.get(ask.offer.botId) === seq
-        case 'skill':
-          return !answered.has(ask.offer.offer) && now - at < SKILL_OFFER_TTL_MS
-        case 'question':
-          return seq > lastPlainSeq && !replied.has(seq)
-        default:
-          return ask satisfies never
-      }
-    })
-    .sort((a, b) => a.seq - b.seq)
+
+  function status({ seq, at, ask }: Decision) {
+    if (ignored.has(seq)) return 'ignored'
+    if (ask.kind !== 'question' && answered.has(ask.offer.offer)) return 'answered'
+    switch (ask.kind) {
+      case 'duty':
+        return latestDutyCard.get(ask.offer.botId) === seq ? 'pending' : 'replaced'
+      case 'skill':
+        return isSkillOfferFresh(at, now) ? 'pending' : 'expired'
+      case 'question':
+        return seq > lastPlainSeq && !replied.has(seq) ? 'pending' : 'answered'
+      default:
+        return ask satisfies never
+    }
+  }
+  return { asks, status }
 }

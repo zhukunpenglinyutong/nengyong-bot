@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Entry } from './bridge'
-import { pendingDecisions } from './decisions'
+import { chatOffer, pendingDecisions } from './decisions'
 import { SKILL_OFFER_TTL_MS } from './skill'
 
 const NOW = Date.parse('2026-11-27T10:00:00+08:00')
@@ -71,6 +71,34 @@ it('drops an install card once it is answered or too old to install', () => {
   expect(seqs([installCard(1, 'k1')])).toEqual([1])
   expect(seqs([installCard(1, 'k1'), answer])).toEqual([])
   expect(seqs([installCard(1, 'k1', NOW - SKILL_OFFER_TTL_MS)])).toEqual([])
+})
+
+it('keeps exactly the unanswered cards for every combination of replies and ignores, in either read order', () => {
+  const cards = [
+    dutyCard(1, 'old'),
+    dutyCard(2, 'd1'),
+    dutyCard(3, 'd2', 'chief'),
+    installCard(4, 'k1'),
+    installCard(5, 'k2'),
+  ]
+  const actions: Entry[] = [
+    ignored(6, 2),
+    { seq: 7, at: NOW, kind: 'duty-answer', offer: 'd2', botId: 'chief', isAccepted: false },
+    { seq: 8, at: NOW, kind: 'skill-answer', offer: 'k1', botId: 'writer', names: ['xlsx'] },
+    ignored(9, 5),
+  ]
+  for (let mask = 0; mask < 1 << actions.length; mask++) {
+    const isApplied = (index: number) => Boolean(mask & (1 << index))
+    const entries = [...cards, ...actions.filter((_, index) => isApplied(index))]
+    const expected = [2, 3, 4, 5].filter((_, index) => !isApplied(index))
+    for (const history of [entries, entries.toReversed()]) {
+      expect(seqs(history)).toEqual(expected)
+      expect(chatOffer(history, 'old', NOW)?.status).toBe('replaced')
+      for (const [index, id] of ['d1', 'd2', 'k1', 'k2'].entries()) {
+        expect(chatOffer(history, id, NOW)?.status === 'pending').toBe(!isApplied(index))
+      }
+    }
+  }
 })
 
 it('waits on a question until the user writes after it without replying to something else', () => {

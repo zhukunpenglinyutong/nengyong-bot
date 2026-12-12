@@ -2,7 +2,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { dialog } from 'electron'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createStore } from '../harness/store'
 import { LOCAL_BACKUP } from '../shared/backup'
 import { createBackups } from './backups'
@@ -55,11 +56,16 @@ function computer(note: string) {
     window: () => null,
     restart,
   })
-  return { home, dataDir, restart, handlers: backups.handlers }
+  return { home, dataDir, store, restart, handlers: backups.handlers }
 }
 
 beforeEach(() => {
   cloud.root = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-'))
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
 })
 
 it('backs up to this computer and says when', async () => {
@@ -67,6 +73,34 @@ it('backs up to this computer and says when', async () => {
   await handlers.runBackup()
   expect(handlers.getBackup().local.lastAt).not.toBeNull()
   expect(fs.readdirSync(path.join(home, 'backups', 'snapshots'))).toHaveLength(1)
+})
+
+it('reports a failed backup and allows retry when the temporary directory cannot be created', async () => {
+  const { handlers, store } = computer('第一台电脑')
+  vi.spyOn(fs.promises, 'mkdtemp').mockRejectedValueOnce(new Error('ENOSPC'))
+  await handlers.runBackup()
+  expect(handlers.getBackup().progress).toBeNull()
+  expect(handlers.getBackup().local.failure?.message).toContain('ENOSPC')
+  await handlers.runBackup()
+  expect(handlers.getBackup().local.failure).toBeNull()
+  expect(await handlers.backupSnapshots(LOCAL_BACKUP)).toHaveLength(1)
+  store.close()
+})
+
+it('leaves a completed backup usable even when its temporary directory cannot be removed', async () => {
+  const { handlers, store } = computer('第一台电脑')
+  const remove = fs.promises.rm
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(fs.promises, 'rm').mockImplementation(async (dir, options) => {
+    await remove(dir, options)
+    if (path.basename(String(dir)).startsWith('nengyongbot-backup-')) throw new Error('EBUSY')
+  })
+  await handlers.runBackup()
+  expect(log).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ message: 'EBUSY' }))
+  expect(handlers.getBackup().progress).toBeNull()
+  expect(handlers.getBackup().local.failure).toBeNull()
+  expect(await handlers.backupSnapshots(LOCAL_BACKUP)).toHaveLength(1)
+  store.close()
 })
 
 it('asks for a new backup password before the first cloud place, then backs up there sealed', async () => {
@@ -117,6 +151,64 @@ it('restores the day picked from this computer, keeping the current data beside 
   expect(restart).toHaveBeenCalled()
   expect(fs.readFileSync(path.join(dataDir, LIBRARY_DIR, 'note.md'), 'utf8')).toBe('备份时的周报')
   expect(fs.readdirSync(path.dirname(dataDir)).some((name) => name.startsWith('data.before-import-'))).toBe(true)
+})
+
+it.each([false, true])(
+  'restarts once if cleanup fails after closing the database (import blocked: %s)',
+  async (isBlocked) => {
+    const { dataDir, store, restart, handlers } = computer('备份时')
+    await handlers.runBackup()
+    const [snapshot] = await handlers.backupSnapshots(LOCAL_BACKUP)
+    store.append('chief', { kind: 'user', text: '备份之后' })
+    if (isBlocked)
+      vi.spyOn(fs, 'mkdtempSync').mockImplementationOnce(() => {
+        throw new Error('ENOSPC')
+      })
+    const remove = fs.rmSync
+    const cleanup = vi.spyOn(fs, 'rmSync').mockImplementationOnce((dir, options) => {
+      remove(dir, options)
+      throw new Error('EBUSY')
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handlers.restoreBackup(LOCAL_BACKUP, snapshot.id)
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(restart).toHaveBeenCalledTimes(1)
+    if (isBlocked)
+      expect(dialog.showErrorBox).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('ENOSPC'))
+    else expect(dialog.showErrorBox).not.toHaveBeenCalled()
+    const reopened = createStore(path.join(dataDir, DATABASE_FILE))
+    expect(reopened.history('chief').at(-1)).toMatchObject({ text: isBlocked ? '备份之后' : '备份时' })
+    reopened.close()
+  },
+)
+
+it('allows a retry if the restore directory cannot be created', async () => {
+  const { store, restart, handlers } = computer('备份时')
+  await handlers.runBackup()
+  const [snapshot] = await handlers.backupSnapshots(LOCAL_BACKUP)
+  vi.spyOn(fs.promises, 'mkdtemp').mockRejectedValueOnce(new Error('ENOSPC'))
+  await expect(handlers.restoreBackup(LOCAL_BACKUP, snapshot.id)).rejects.toThrow('ENOSPC')
+  expect(restart).not.toHaveBeenCalled()
+  expect(store.history('chief')).toMatchObject([{ text: '备份时' }])
+  await handlers.restoreBackup(LOCAL_BACKUP, snapshot.id)
+  expect(restart).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the restore error and allows retry when cleaning up a failed download also fails', async () => {
+  const { store, restart, handlers } = computer('备份时')
+  const remove = fs.promises.rm
+  vi.spyOn(fs.promises, 'rm').mockImplementationOnce(async (dir, options) => {
+    await remove(dir, options)
+    throw new Error('EBUSY')
+  })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await expect(handlers.restoreBackup(LOCAL_BACKUP, '2026-12-02_missing')).rejects.toThrow('还没有备份')
+  expect(restart).not.toHaveBeenCalled()
+  expect(handlers.getBackup().progress).toBeNull()
+  expect(store.history('chief')).toMatchObject([{ text: '备份时' }])
+  await handlers.runBackup()
+  expect(await handlers.backupSnapshots(LOCAL_BACKUP)).toHaveLength(1)
+  store.close()
 })
 
 it('says why a cloud place failed, while this computer still backs up', async () => {
